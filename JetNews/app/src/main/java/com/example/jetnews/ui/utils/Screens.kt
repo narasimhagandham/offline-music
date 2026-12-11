@@ -2,6 +2,7 @@ package com.example.jetnews.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -133,7 +134,59 @@ fun SettingsScreen(
             ) { onChange(settings.copy(lowPower = it)) }
 
             HorizontalDivider()
+            SectionTitle("Music language")
+            Text(
+                "Weekly and top 20 songs on the Discover tab follow these languages",
+                Modifier.padding(horizontal = 20.dp),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+            ) {
+                MUSIC_LANGUAGES.forEach { lang ->
+                    val on = lang in settings.musicLanguages
+                    FilterChip(
+                        selected = on,
+                        onClick = {
+                            onChange(
+                                settings.copy(
+                                    musicLanguages = if (on) settings.musicLanguages - lang else settings.musicLanguages + lang
+                                )
+                            )
+                        },
+                        label = { Text(lang) }
+                    )
+                }
+            }
+
+            HorizontalDivider()
+            SectionTitle("Followed channels")
+            if (settings.followedChannels.isEmpty()) {
+                Text(
+                    "Open a channel from search and tap Follow",
+                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                )
+            }
+            settings.followedChannels.forEach { ch ->
+                ListItem(
+                    headlineContent = { Text(ch.name, maxLines = 1) },
+                    trailingContent = {
+                        TextButton(onClick = {
+                            onChange(settings.copy(followedChannels = settings.followedChannels.filterNot { it.url == ch.url }))
+                        }) { Text("Unfollow") }
+                    }
+                )
+            }
+
+            HorizontalDivider()
             SectionTitle("Library")
+            SwitchRow(
+                "Offline songs",
+                "Load songs stored on this device",
+                settings.offlineSongs
+            ) { onChange(settings.copy(offlineSongs = it)) }
             Text(
                 "Default sort order",
                 Modifier.padding(horizontal = 20.dp),

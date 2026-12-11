@@ -142,6 +142,54 @@ class OnlineMusicRepository(private val context: Context) {
         OnlineSource.JioSaavn -> searchSaavn(query)
     }
 
+    /** Latest songs from YouTube Music and JioSaavn, interleaved. Blocking. */
+    fun latestSongs(language: String?): List<OnlineItem> {
+        val q = if (language.isNullOrBlank()) "latest songs" else "latest $language songs"
+        val saavn = try {
+            val arr = saavnCall("search.getResults", "n=20&p=1&q=${Uri.encode(q)}").optJSONArray("results")
+            if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.toSaavnTrack() }
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val music = try {
+            searchYoutube(
+                OnlineSource.YouTubeMusic, q,
+                listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS to OnlineKind.SONG), limit = 20
+            )
+        } catch (e: Exception) {
+            emptyList()
+        }
+        if (saavn.isEmpty() && music.isEmpty()) error("No results")
+        return (0 until maxOf(saavn.size, music.size)).flatMap { listOfNotNull(music.getOrNull(it), saavn.getOrNull(it)) }
+    }
+
+    /** Top 20 tracks for a language: JioSaavn first, YouTube Music as fallback. Blocking. */
+    fun topSongs(language: String): List<OnlineItem> {
+        val saavn = try {
+            val arr = saavnCall("search.getResults", "n=20&p=1&q=${Uri.encode("top $language songs")}")
+                .optJSONArray("results")
+            if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.toSaavnTrack() }
+        } catch (e: Exception) {
+            emptyList()
+        }
+        if (saavn.isNotEmpty()) return saavn.take(20)
+        return searchYoutube(
+            OnlineSource.YouTubeMusic, "top $language songs",
+            listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS to OnlineKind.SONG), limit = 20
+        )
+    }
+
+    /** New songs released this week for a language. Blocking. */
+    fun weeklySongs(language: String): List<OnlineItem> = searchYoutube(
+        OnlineSource.YouTube, "new $language songs this week",
+        listOf(YoutubeSearchQueryHandlerFactory.VIDEOS to OnlineKind.VIDEO), limit = 20
+    )
+
+    /** Latest videos of a followed channel. Blocking. */
+    fun channelVideos(channel: FollowedChannel): List<OnlineItem> = browse(
+        OnlineItem(OnlineSource.YouTube, OnlineKind.CHANNEL, channel.url, channel.name, "", channel.thumbnail)
+    )
+
     /** Tracks inside a channel, album or playlist. Blocking. */
     fun browse(item: OnlineItem): List<OnlineItem> {
         if (item.source == OnlineSource.JioSaavn) return saavnAlbumTracks(item.key)
@@ -215,7 +263,8 @@ class OnlineMusicRepository(private val context: Context) {
     private fun searchYoutube(
         source: OnlineSource,
         query: String,
-        filters: List<Pair<String, OnlineKind>>
+        filters: List<Pair<String, OnlineKind>>,
+        limit: Int = 15
     ): List<OnlineItem> {
         NewPipeInit.ensure()
         val service = ServiceList.YouTube
@@ -224,7 +273,7 @@ class OnlineMusicRepository(private val context: Context) {
         for ((filter, kind) in filters) {
             try {
                 val handler = service.searchQHFactory.fromQuery(query, listOf(filter), "")
-                val items = SearchInfo.getInfo(service, handler).relatedItems.take(15)
+                val items = SearchInfo.getInfo(service, handler).relatedItems.take(limit)
                 items.forEach { item ->
                     when (item) {
                         is StreamInfoItem -> out += item.toOnline(source, kind)

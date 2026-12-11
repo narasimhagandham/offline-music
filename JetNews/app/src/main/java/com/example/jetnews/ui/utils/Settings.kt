@@ -24,8 +24,29 @@ data class AppSettings(
     val defaultSort: SortOrder = SortOrder.TITLE,
     val resumeOnLaunch: Boolean = true,
     val lowPower: Boolean = false,
-    val reduceAnimations: Boolean = false
+    val reduceAnimations: Boolean = false,
+    val offlineSongs: Boolean = true,
+    val musicLanguages: Set<String> = emptySet(),
+    val followedChannels: List<FollowedChannel> = emptyList()
 )
+
+val MUSIC_LANGUAGES = listOf("Telugu", "Tamil", "Hindi", "Punjabi", "English")
+
+data class FollowedChannel(val url: String, val name: String, val thumbnail: String?)
+
+private fun encodeChannels(list: List<FollowedChannel>): String = org.json.JSONArray().also { arr ->
+    list.forEach {
+        arr.put(org.json.JSONObject().put("url", it.url).put("name", it.name).put("thumb", it.thumbnail ?: ""))
+    }
+}.toString()
+
+private fun decodeChannels(raw: String?): List<FollowedChannel> = runCatching {
+    val arr = org.json.JSONArray(raw ?: "[]")
+    (0 until arr.length()).map {
+        val o = arr.getJSONObject(it)
+        FollowedChannel(o.getString("url"), o.getString("name"), o.optString("thumb").ifBlank { null })
+    }
+}.getOrDefault(emptyList())
 
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
@@ -41,7 +62,10 @@ class SettingsStore(context: Context) {
                 .getOrDefault(d.defaultSort),
             resumeOnLaunch = prefs.getBoolean("resume", d.resumeOnLaunch),
             lowPower = prefs.getBoolean("low_power", d.lowPower),
-            reduceAnimations = prefs.getBoolean("reduce_animations", d.reduceAnimations)
+            reduceAnimations = prefs.getBoolean("reduce_animations", d.reduceAnimations),
+            offlineSongs = prefs.getBoolean("offline_songs", d.offlineSongs),
+            musicLanguages = prefs.getStringSet("music_languages", emptySet())?.toSet() ?: emptySet(),
+            followedChannels = decodeChannels(prefs.getString("followed_channels", null))
         )
     }
 
@@ -55,6 +79,9 @@ class SettingsStore(context: Context) {
             .putBoolean("resume", s.resumeOnLaunch)
             .putBoolean("low_power", s.lowPower)
             .putBoolean("reduce_animations", s.reduceAnimations)
+            .putBoolean("offline_songs", s.offlineSongs)
+            .putStringSet("music_languages", s.musicLanguages)
+            .putString("followed_channels", encodeChannels(s.followedChannels))
             .apply()
     }
 }

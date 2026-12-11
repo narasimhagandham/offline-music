@@ -200,14 +200,20 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
 
     var allSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
-        allSongs = withContext(Dispatchers.IO) { repo.getLocalSongs() }
+    LaunchedEffect(settings.offlineSongs) {
+        if (settings.offlineSongs) {
+            loading = true
+            allSongs = withContext(Dispatchers.IO) { repo.getLocalSongs() }
+        } else {
+            allSongs = emptyList()
+        }
         loading = false
     }
 
     var favorites by remember { mutableStateOf(store.loadFavorites()) }
     var playlists by remember { mutableStateOf(store.loadPlaylists()) }
     var onlineFavs by remember { mutableStateOf(store.loadOnlineFavorites()) }
+    var onlineHistory by remember { mutableStateOf(store.loadOnlineFavorites("online_history")) }
     val onlineFavIds = remember(onlineFavs) { onlineFavs.map { it.id }.toSet() }
     var playCounts by remember { mutableStateOf(store.loadPlayCounts()) }
     var recents by remember { mutableStateOf(store.loadRecents()) }
@@ -218,6 +224,11 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
             .map { it.copy(isFavorite = it.id in favorites) }
     }
     val songsById = remember(songs) { songs.associateBy { it.id } }
+    val historyById = remember(onlineHistory) { onlineHistory.associateBy { it.id } }
+    val onlineRecents = remember(recents, historyById) { recents.mapNotNull { historyById[it] } }
+    val onlineMost = remember(playCounts, onlineHistory) {
+        onlineHistory.filter { (playCounts[it.id] ?: 0) > 0 }.sortedByDescending { playCounts[it.id] ?: 0 }
+    }
     val folders = remember(allSongs) {
         allSongs.groupingBy { it.folder }.eachCount().toList().sortedBy { it.first.lowercase() }
     }
@@ -305,6 +316,10 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
         recents = (listOf(id) + recents.filter { it != id }).take(50)
         store.savePlayCounts(playCounts)
         store.saveRecents(recents)
+        onlineSongs[id]?.let { s ->
+            onlineHistory = (listOf(s.copy(uri = android.net.Uri.EMPTY)) + onlineHistory.filter { it.id != id }).take(200)
+            store.saveOnlineFavorites(onlineHistory, "online_history")
+        }
     }
 
     // Track whether the app is on screen so we can stop updating the UI in the background
@@ -666,7 +681,7 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                                 }
                             }
                         }
-                        if (tab == 4) {
+                        if (tab == 5) {
                             IconButton(onClick = { showNewPlaylist = true }) {
                                 Icon(Icons.Default.Add, "New Playlist")
                             }
@@ -714,8 +729,9 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                         }
                     }
                     NavigationBar {
-                        val labels = listOf("Songs", "Albums", "Artists", "Favorites", "Playlists")
+                        val labels = listOf("Discover", "Songs", "Albums", "Artists", "Favorites", "Playlists")
                         val icons = listOf(
+                            Icons.Default.Language,
                             Icons.Default.MusicNote,
                             Icons.Default.Album,
                             Icons.Default.Person,
@@ -771,6 +787,19 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                                     maxLines = 1,
                                     style = MaterialTheme.typography.titleMedium
                                 )
+                                if (opened.kind == OnlineKind.CHANNEL) {
+                                    val following = settings.followedChannels.any { it.url == opened.key }
+                                    TextButton(onClick = {
+                                        val list = if (following) {
+                                            settings.followedChannels.filterNot { it.url == opened.key }
+                                        } else {
+                                            settings.followedChannels +
+                                                FollowedChannel(opened.key, opened.title, opened.thumbnail)
+                                        }
+                                        onSettingsChange(settings.copy(followedChannels = list))
+                                        toast(if (following) "Unfollowed ${opened.title}" else "Following ${opened.title}")
+                                    }) { Text(if (following) "Following" else "Follow") }
+                                }
                             }
                             Box(Modifier.weight(1f)) {
                                 SongList(
@@ -800,12 +829,12 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                             extraMenu = extra
                         )
                     }
-                } else if (loading) {
+                } else if (loading && tab != 0) {
                     Text("Scanning your music…", Modifier.align(Alignment.Center))
                 } else {
                     val tabContent: @Composable (Int) -> Unit = { t ->
                         when (t) {
-                            0 -> SongList(
+                            1 -> SongList(
                                 songs = songsTabList,
                                 currentId = currentId,
                                 isPlaying = isPlaying,
@@ -833,7 +862,7 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                                 }
                             )
 
-                            1 -> GroupGrid(
+                            2 -> GroupGrid(
                                 songs = library,
                                 keyOf = { it.album },
                                 round = false,
@@ -844,7 +873,7 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                                 onShuffle = ::shuffleAll
                             )
 
-                            2 -> GroupGrid(
+                            3 -> GroupGrid(
                                 songs = library,
                                 keyOf = { it.artist },
                                 round = true,
@@ -855,7 +884,7 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                                 onShuffle = ::shuffleAll
                             )
 
-                            3 -> {
+                            4 -> {
                                 val q = query.trim()
                                 val favs = library.filter { it.isFavorite } + onlineFavs.filter {
                                     q.isEmpty() || it.title.contains(q, true) || it.artist.contains(q, true)
@@ -870,6 +899,20 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                                     emptyText = "Tap the heart on a song to add favorites"
                                 )
                             }
+
+                            0 -> DiscoverTab(
+                                settings = settings,
+                                online = online,
+                                favIds = onlineFavIds,
+                                currentId = currentId,
+                                isPlaying = isPlaying,
+                                actions = actions,
+                                onPlay = ::play,
+                                recentSongs = onlineRecents,
+                                mostPlayedSongs = onlineMost,
+                                onShuffle = ::shuffleAll,
+                                onOpenSettings = { screen = AppScreen.SETTINGS }
+                            )
 
                             else -> PlaylistList(
                                 playlists = playlists,
