@@ -67,6 +67,7 @@ android {
 
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -133,6 +134,9 @@ dependencies {
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
 
     implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation(libs.okhttp3)
+    implementation(libs.newpipe.extractor)
+    coreLibraryDesugaring(libs.core.jdk.desugaring)
     implementation("androidx.media3:media3-session:1.4.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("androidx.compose.material:material-icons-extended:1.7.0")
