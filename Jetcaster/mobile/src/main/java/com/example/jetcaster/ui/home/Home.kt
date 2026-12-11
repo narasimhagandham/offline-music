@@ -186,7 +186,7 @@ private fun getExcludedVerticalBounds(posture: Posture, hingePolicy: HingePolicy
 fun MainScreen(
     windowSizeClass: WindowSizeClass,
     navigateToPlayer: (EpisodeInfo) -> Unit,
-    navigateToMusic: () -> Unit = {},
+    navigateToMusic: (String) -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val homeScreenUiState by viewModel.state.collectAsStateWithLifecycle()
@@ -239,7 +239,7 @@ private fun HomeScreenReady(
     uiState: HomeScreenUiState,
     windowSizeClass: WindowSizeClass,
     navigateToPlayer: (EpisodeInfo) -> Unit,
-    navigateToMusic: () -> Unit,
+    navigateToMusic: (String) -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val navigator = rememberSupportingPaneScaffoldNavigator<String>(
@@ -308,7 +308,7 @@ private fun HomeScreenReady(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HomeAppBar(isExpanded: Boolean, modifier: Modifier = Modifier, onMusicClick: () -> Unit = {}) {
+private fun HomeAppBar(isExpanded: Boolean, modifier: Modifier = Modifier, onMusicClick: (String) -> Unit = {}) {
     var queryText by remember {
         mutableStateOf("")
     }
@@ -324,12 +324,12 @@ private fun HomeAppBar(isExpanded: Boolean, modifier: Modifier = Modifier, onMus
                 SearchBarDefaults.InputField(
                     query = queryText,
                     onQueryChange = { queryText = it },
-                    onSearch = {},
+                    onSearch = { onMusicClick(queryText) },
                     expanded = false,
                     onExpandedChange = {},
                     enabled = true,
                     placeholder = {
-                        Text(stringResource(id = R.string.search_for_a_podcast))
+                        Text(stringResource(id = R.string.search_for_music))
                     },
                     leadingIcon = {
                         Icon(
@@ -338,7 +338,7 @@ private fun HomeAppBar(isExpanded: Boolean, modifier: Modifier = Modifier, onMus
                         )
                     },
                     trailingIcon = {
-                        IconButton(onClick = onMusicClick) {
+                        IconButton(onClick = { onMusicClick(queryText) }) {
                             Icon(
                                 painterResource(id = R.drawable.ic_library_music),
                                 contentDescription = "Search music (YouTube, YouTube Music, JioSaavn)",
@@ -384,7 +384,7 @@ private fun HomeScreen(
     navigateToPodcastDetails: (PodcastInfo) -> Unit,
     navigateToPlayer: (EpisodeInfo) -> Unit,
     modifier: Modifier = Modifier,
-    navigateToMusic: () -> Unit = {},
+    navigateToMusic: (String) -> Unit = {},
 ) {
     // Effect that changes the home category selection when there are no subscribed podcasts
     LaunchedEffect(key1 = featuredPodcasts) {
