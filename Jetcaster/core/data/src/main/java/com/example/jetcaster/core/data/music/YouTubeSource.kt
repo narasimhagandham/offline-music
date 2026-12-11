@@ -79,14 +79,29 @@ class YouTubeApi(private val client: OkHttpClient) {
     }
 }
 
-class YouTubeSource(private val api: YouTubeApi) : MusicSource {
-    override val type = MusicSourceType.YouTube
-    override suspend fun search(query: String) = api.searchVideos(query, musicOnly = false).toTracks(type)
+/** Scrapes without a key; falls back to the official Data API when scraping fails and a key is configured. */
+internal suspend fun <T> withApiFallback(scrape: suspend () -> T, api: suspend () -> T): T = try {
+    scrape()
+} catch (e: kotlinx.coroutines.CancellationException) {
+    throw e
+} catch (e: Exception) {
+    if (BuildConfig.YOUTUBE_API_KEY.isBlank()) throw e else api()
 }
 
-class YouTubeMusicSource(private val api: YouTubeApi) : MusicSource {
+class YouTubeSource(private val scraper: NewPipeScraper, private val api: YouTubeApi) : MusicSource {
+    override val type = MusicSourceType.YouTube
+    override suspend fun search(query: String) = withApiFallback(
+        scrape = { scraper.searchTracks(query, type) },
+        api = { api.searchVideos(query, musicOnly = false).toTracks(type) },
+    )
+}
+
+class YouTubeMusicSource(private val scraper: NewPipeScraper, private val api: YouTubeApi) : MusicSource {
     override val type = MusicSourceType.YouTubeMusic
-    override suspend fun search(query: String) = api.searchVideos(query, musicOnly = true).toTracks(type)
+    override suspend fun search(query: String) = withApiFallback(
+        scrape = { scraper.searchTracks(query, type) },
+        api = { api.searchVideos(query, musicOnly = true).toTracks(type) },
+    )
 }
 
 private fun List<JSONObject>.toTracks(source: MusicSourceType) = mapNotNull {
