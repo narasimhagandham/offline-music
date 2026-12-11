@@ -45,9 +45,10 @@ class MusicRepository @Inject constructor(
     private val downloader: MusicDownloader,
 ) {
     private val youTubeApi = YouTubeApi(client)
+    private val scraper = NewPipeScraper(client)
     private val sources: List<MusicSource> = listOf(
-        YouTubeSource(youTubeApi),
-        YouTubeMusicSource(youTubeApi),
+        YouTubeSource(scraper, youTubeApi),
+        YouTubeMusicSource(scraper, youTubeApi),
         JioSaavnSource(client),
     )
 
@@ -63,9 +64,19 @@ class MusicRepository @Inject constructor(
         }.awaitAll()
     }
 
-    suspend fun searchChannels(query: String): List<YouTubeChannel> = youTubeApi.searchChannels(query)
+    suspend fun searchChannels(query: String): List<YouTubeChannel> = withApiFallback(
+        scrape = { scraper.searchChannels(query) },
+        api = { youTubeApi.searchChannels(query) },
+    )
 
-    suspend fun channelUploads(channelId: String): List<MusicTrack> = youTubeApi.channelUploads(channelId)
+    suspend fun channelUploads(channelId: String): List<MusicTrack> = withApiFallback(
+        scrape = { scraper.channelUploads(channelId) },
+        api = { youTubeApi.channelUploads(channelId) },
+    )
+
+    /** Resolves a direct audio URL for YouTube tracks so they can be played natively and downloaded. */
+    suspend fun prepare(track: MusicTrack): MusicTrack =
+        if (track.isYouTube && track.streamUrl == null) scraper.resolveAudio(track) else track
 
     suspend fun download(track: MusicTrack): String = downloader.download(track)
 }
