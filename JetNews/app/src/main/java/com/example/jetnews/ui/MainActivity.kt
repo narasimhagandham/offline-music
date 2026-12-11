@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
@@ -82,6 +85,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -89,6 +93,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
@@ -102,7 +107,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-enum class AppScreen { MAIN, SETTINGS, EQUALIZER, QUEUE }
+enum class AppScreen { MAIN, SETTINGS, EQUALIZER, QUEUE, ONLINE }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -218,6 +223,7 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
     var tab by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
+    var onlineQuery by remember { mutableStateOf("") }
     var sort by remember { mutableStateOf(settings.defaultSort) }
     var sortMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
@@ -348,6 +354,24 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
         recordPlay(song.id)
     }
 
+    fun playOnline(track: OnlineTrack) {
+        val ctrl = controller ?: return
+        val item = MediaItem.Builder()
+            .setMediaId("online:${track.source.name}:${track.id}")
+            .setUri(track.streamUrl)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist)
+                    .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse))
+                    .build()
+            )
+            .build()
+        ctrl.setMediaItems(listOf(item), 0, 0L)
+        ctrl.prepare()
+        ctrl.play()
+    }
+
     fun shuffleAll(list: List<Song>) {
         if (list.isEmpty()) return
         val queue = list.shuffled()
@@ -445,6 +469,14 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
 
         AppScreen.EQUALIZER -> EqualizerScreen(onBack = { screen = AppScreen.MAIN })
 
+        AppScreen.ONLINE -> OnlineSearchScreen(
+            initialQuery = onlineQuery,
+            isPlaying = isPlaying,
+            onToggle = { togglePlay() },
+            onPlay = { playOnline(it) },
+            onBack = { screen = AppScreen.MAIN }
+        )
+
         AppScreen.QUEUE -> {
             val items = remember(queueVersion, controller) {
                 controller?.let { c ->
@@ -487,6 +519,11 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                                 onValueChange = { query = it },
                                 placeholder = { Text("Search songs, artists, albums") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = {
+                                    onlineQuery = query
+                                    screen = AppScreen.ONLINE
+                                }),
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = TextFieldDefaults.colors(
                                     focusedContainerColor = Color.Transparent,
@@ -507,6 +544,12 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                         }
                     },
                     actions = {
+                        IconButton(onClick = {
+                            onlineQuery = query
+                            screen = AppScreen.ONLINE
+                        }) {
+                            Icon(Icons.Default.Language, "Search online (YouTube, YouTube Music, JioSaavn)")
+                        }
                         IconButton(onClick = {
                             if (searchOpen) query = ""
                             searchOpen = !searchOpen
