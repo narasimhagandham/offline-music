@@ -45,6 +45,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarColors
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -182,7 +183,12 @@ private fun getExcludedVerticalBounds(posture: Posture, hingePolicy: HingePolicy
 }
 
 @Composable
-fun MainScreen(windowSizeClass: WindowSizeClass, navigateToPlayer: (EpisodeInfo) -> Unit, viewModel: HomeViewModel = hiltViewModel()) {
+fun MainScreen(
+    windowSizeClass: WindowSizeClass,
+    navigateToPlayer: (EpisodeInfo) -> Unit,
+    navigateToMusic: () -> Unit = {},
+    viewModel: HomeViewModel = hiltViewModel(),
+) {
     val homeScreenUiState by viewModel.state.collectAsStateWithLifecycle()
     val uiState = homeScreenUiState
     Box {
@@ -190,6 +196,7 @@ fun MainScreen(windowSizeClass: WindowSizeClass, navigateToPlayer: (EpisodeInfo)
             uiState = uiState,
             windowSizeClass = windowSizeClass,
             navigateToPlayer = navigateToPlayer,
+            navigateToMusic = navigateToMusic,
             viewModel = viewModel,
         )
 
@@ -232,6 +239,7 @@ private fun HomeScreenReady(
     uiState: HomeScreenUiState,
     windowSizeClass: WindowSizeClass,
     navigateToPlayer: (EpisodeInfo) -> Unit,
+    navigateToMusic: () -> Unit,
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val navigator = rememberSupportingPaneScaffoldNavigator<String>(
@@ -266,6 +274,7 @@ private fun HomeScreenReady(
                         }
                     },
                     navigateToPlayer = navigateToPlayer,
+                    navigateToMusic = navigateToMusic,
                     modifier = Modifier.fillMaxSize(),
                 )
             },
@@ -299,7 +308,7 @@ private fun HomeScreenReady(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HomeAppBar(isExpanded: Boolean, modifier: Modifier = Modifier) {
+private fun HomeAppBar(isExpanded: Boolean, modifier: Modifier = Modifier, onMusicClick: () -> Unit = {}) {
     var queryText by remember {
         mutableStateOf("")
     }
@@ -329,10 +338,12 @@ private fun HomeAppBar(isExpanded: Boolean, modifier: Modifier = Modifier) {
                         )
                     },
                     trailingIcon = {
-                        Icon(
-                            painterResource(id = R.drawable.ic_account_circle),
-                            contentDescription = stringResource(R.string.cd_account),
-                        )
+                        IconButton(onClick = onMusicClick) {
+                            Icon(
+                                painterResource(id = R.drawable.ic_library_music),
+                                contentDescription = "Search music (YouTube, YouTube Music, JioSaavn)",
+                            )
+                        }
                     },
                     interactionSource = null,
                     modifier = if (isExpanded) Modifier.fillMaxWidth() else Modifier,
@@ -373,6 +384,7 @@ private fun HomeScreen(
     navigateToPodcastDetails: (PodcastInfo) -> Unit,
     navigateToPlayer: (EpisodeInfo) -> Unit,
     modifier: Modifier = Modifier,
+    navigateToMusic: () -> Unit = {},
 ) {
     // Effect that changes the home category selection when there are no subscribed podcasts
     LaunchedEffect(key1 = featuredPodcasts) {
@@ -391,6 +403,7 @@ private fun HomeScreen(
                 Column {
                     HomeAppBar(
                         isExpanded = isHomeAppBarExpanded,
+                        onMusicClick = navigateToMusic,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     if (isLoading) {
