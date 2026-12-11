@@ -751,6 +751,7 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                                                 false
                                             }
                                             toast(if (ok) "Saved to Music/OfflineMusic" else "Download failed")
+                                            if (ok) allSongs = withContext(Dispatchers.IO) { repo.getLocalSongs() }
                                         }
                                     }
                                 )

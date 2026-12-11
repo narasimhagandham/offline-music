@@ -1,5 +1,6 @@
 package com.example.jetnews.ui
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -72,6 +73,7 @@ fun OnlineItem.toSong(): Song = Song(
 fun onlineSongId(source: OnlineSource, key: String): Long =
     -((("${source.name}:$key").hashCode().toLong() and 0x7fffffffL) + 1L)
 
+const val DOWNLOAD_ART_KEY = "download_art"
 private const val SAAVN_API = "https://www.jiosaavn.com/api.php"
 private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
 
@@ -170,6 +172,17 @@ class OnlineMusicRepository(private val context: Context) {
         return best?.content
     }
 
+    /** Downloaded files carry no embedded art, so remember the thumbnail URL per MediaStore id. */
+    private fun saveDownloadArt(mediaId: Long, art: String) {
+        val prefs = context.getSharedPreferences("music_prefs", Context.MODE_PRIVATE)
+        val map = try {
+            org.json.JSONObject(prefs.getString(DOWNLOAD_ART_KEY, "{}"))
+        } catch (e: Exception) {
+            org.json.JSONObject()
+        }
+        prefs.edit().putString(DOWNLOAD_ART_KEY, map.put(mediaId.toString(), art).toString()).apply()
+    }
+
     /** Saves the track to Music/OfflineMusic. Blocking. */
     fun download(song: Song): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
@@ -191,6 +204,7 @@ class OnlineMusicRepository(private val context: Context) {
                 resolver.openOutputStream(target)!!.use { out -> body.byteStream().copyTo(out) }
             }
             resolver.update(target, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
+            song.artUri.takeIf { it != Uri.EMPTY }?.let { saveDownloadArt(ContentUris.parseId(target), it.toString()) }
             true
         } catch (e: Exception) {
             resolver.delete(target, null, null)

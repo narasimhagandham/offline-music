@@ -89,6 +89,13 @@ class MusicRepository(private val context: Context) {
             MediaStore.Audio.Media.DATE_ADDED,
             folderColumn
         )
+        val downloadArt = try {
+            JSONObject(
+                context.getSharedPreferences("music_prefs", Context.MODE_PRIVATE).getString(DOWNLOAD_ART_KEY, "{}")
+            )
+        } catch (e: Exception) {
+            JSONObject()
+        }
         context.contentResolver.query(
             uri, proj, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null,
             "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
@@ -118,7 +125,8 @@ class MusicRepository(private val context: Context) {
                         album = c.getString(albumC) ?: "Unknown Album",
                         duration = c.getLong(durC),
                         uri = ContentUris.withAppendedId(uri, id),
-                        artUri = ContentUris.withAppendedId(artBase, albumId),
+                        artUri = downloadArt.optString(id.toString()).takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                            ?: ContentUris.withAppendedId(artBase, albumId),
                         folder = folder.ifEmpty { "Unknown folder" },
                         dateAdded = c.getLong(addedC)
                     )
