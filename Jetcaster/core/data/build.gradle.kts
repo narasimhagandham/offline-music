@@ -91,6 +91,7 @@ dependencies {
     // Networking
     implementation(libs.okhttp3)
     implementation(libs.okhttp.logging)
+    implementation(libs.newpipe.extractor)
 
     // Database
     implementation(libs.androidx.room.runtime)
