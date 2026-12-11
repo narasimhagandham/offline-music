@@ -38,7 +38,9 @@ import androidx.navigation.compose.rememberNavController
  */
 sealed class Screen(val route: String) {
     object Home : Screen("home")
-    object Music : Screen("music")
+    object Music : Screen("music?query={query}") {
+        fun createRoute(query: String) = "music?query=${android.net.Uri.encode(query)}"
+    }
     object Player : Screen("player/{$ARG_EPISODE_URI}") {
         fun createRoute(episodeUri: String) = "player/$episodeUri"
     }
