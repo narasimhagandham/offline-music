@@ -161,14 +161,17 @@ limitations under the License.
  
 ## Music search (YouTube / YouTube Music / JioSaavn)
 
-Tap the music icon in the Home search bar. Add to `local.properties` (not committed):
+Type in the Home search bar and press search (or tap the music icon) to search all three sources.
+
+YouTube and YouTube Music work **without an API key** by using NewPipeExtractor (unofficial scraping of YouTube; it may break when YouTube changes and is against YouTube's Terms of Service - personal use only). Optionally add to `local.properties` (not committed) so the official Data API is used as a fallback:
 
 ```properties
+# optional fallback
 YOUTUBE_API_KEY=your-youtube-data-api-v3-key
 # optional, defaults to https://saavn.dev/api (unofficial gateway)
 JIOSAAVN_API_BASE=https://saavn.dev/api
 ```
 
-- YouTube / YouTube Music: official Data API search + embedded player. Not downloadable.
+- YouTube / YouTube Music: played and downloadable as audio via the resolved stream; falls back to the embedded player if no stream can be resolved.
 - JioSaavn: unofficial gateway; downloads are saved to Music/Jetcaster as delivered (no transcoding).
 - Channels tab: search a channel name, then pick from its uploads (with dates).
