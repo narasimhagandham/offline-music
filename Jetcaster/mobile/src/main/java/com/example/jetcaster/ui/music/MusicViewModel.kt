@@ -16,6 +16,7 @@
 
 package com.example.jetcaster.ui.music
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.jetcaster.core.data.music.MusicRepository
@@ -48,10 +49,18 @@ data class MusicUiState(
 )
 
 @HiltViewModel
-class MusicViewModel @Inject constructor(private val repository: MusicRepository) : ViewModel() {
-    private val _state = MutableStateFlow(MusicUiState())
+class MusicViewModel @Inject constructor(
+    private val repository: MusicRepository,
+    savedStateHandle: SavedStateHandle,
+) : ViewModel() {
+    private val initialQuery = savedStateHandle.get<String>("query").orEmpty()
+    private val _state = MutableStateFlow(MusicUiState(query = initialQuery))
     val state: StateFlow<MusicUiState> = _state.asStateFlow()
     private var searchJob: Job? = null
+
+    init {
+        if (initialQuery.isNotBlank()) search()
+    }
 
     fun onQueryChange(query: String) = _state.update { it.copy(query = query) }
 
@@ -102,7 +111,21 @@ class MusicViewModel @Inject constructor(private val repository: MusicRepository
 
     fun closeChannel() = _state.update { it.copy(selectedChannel = null, channelUploads = emptyList()) }
 
-    fun play(track: MusicTrack) = _state.update { it.copy(current = track) }
+    fun play(track: MusicTrack) {
+        viewModelScope.launch {
+            _state.update { it.copy(isLoading = true) }
+            val playable = try {
+                repository.prepare(track)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Fall back to the embedded YouTube player when no direct stream is available.
+                _state.update { it.copy(message = "Direct stream unavailable: ${e.message ?: "unknown error"}") }
+                track
+            }
+            _state.update { it.copy(current = playable, isLoading = false) }
+        }
+    }
 
     fun stop() = _state.update { it.copy(current = null) }
 
