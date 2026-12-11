@@ -149,6 +149,8 @@ dependencies {
 
     implementation(libs.coil.kt.compose)
 
+    implementation(libs.androidx.media3.exoplayer)
+
     implementation(projects.core.data)
     implementation(projects.core.designsystem)
     implementation(projects.core.domain)
