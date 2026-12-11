@@ -32,8 +32,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.res.stringResource
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.navArgument
 import androidx.window.layout.DisplayFeature
 import com.example.jetcaster.R
 import com.example.jetcaster.ui.home.MainScreen
@@ -64,11 +66,21 @@ fun JetcasterApp(displayFeatures: List<DisplayFeature>, appState: JetcasterAppSt
                                 navigateToPlayer = { episode ->
                                     appState.navigateToPlayer(episode.uri, backStackEntry)
                                 },
-                                navigateToMusic = { appState.navController.navigate(Screen.Music.route) },
+                                navigateToMusic = { query ->
+                                    appState.navController.navigate(Screen.Music.createRoute(query))
+                                },
                             )
                         }
                     }
-                    composable(Screen.Music.route) {
+                    composable(
+                        Screen.Music.route,
+                        arguments = listOf(
+                            navArgument("query") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                        ),
+                    ) {
                         MusicScreen(onBackPress = appState::navigateBack)
                     }
                     composable(Screen.Player.route) {
