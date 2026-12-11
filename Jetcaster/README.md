@@ -157,3 +157,18 @@ limitations under the License.
  [horologist]: https://google.github.io/horologist/
  [entityscreen]: https://github.com/google/horologist/blob/main/media/ui/src/main/java/com/google/android/horologist/media/ui/screens/entity/EntityScreen.kt
  [mediappsbestpractices]: https://developer.android.com/design/ui/wear/guides/foundations/media-apps
+
+ 
+## Music search (YouTube / YouTube Music / JioSaavn)
+
+Tap the music icon in the Home search bar. Add to `local.properties` (not committed):
+
+```properties
+YOUTUBE_API_KEY=your-youtube-data-api-v3-key
+# optional, defaults to https://saavn.dev/api (unofficial gateway)
+JIOSAAVN_API_BASE=https://saavn.dev/api
+```
+
+- YouTube / YouTube Music: official Data API search + embedded player. Not downloadable.
+- JioSaavn: unofficial gateway; downloads are saved to Music/Jetcaster as delivered (no transcoding).
+- Channels tab: search a channel name, then pick from its uploads (with dates).
