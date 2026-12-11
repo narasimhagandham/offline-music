@@ -39,6 +39,15 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")
+
+        // Secrets/config come from local.properties or gradle.properties (never commit the key).
+        val localProps = java.util.Properties().apply {
+            rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use { load(it) }
+        }
+        fun prop(name: String, default: String = "") =
+            (localProps.getProperty(name) ?: providers.gradleProperty(name).orNull ?: default)
+        buildConfigField("String", "YOUTUBE_API_KEY", "\"${prop("YOUTUBE_API_KEY")}\"")
+        buildConfigField("String", "JIOSAAVN_API_BASE", "\"${prop("JIOSAAVN_API_BASE", "https://saavn.dev/api")}\"")
     }
 
     buildFeatures {
