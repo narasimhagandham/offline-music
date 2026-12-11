@@ -387,24 +387,41 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
         snackbar.showSnackbar("Sleep timer finished")
     }
 
+    val playGeneration = remember { java.util.concurrent.atomic.AtomicInteger() }
+
     fun play(song: Song, queue: List<Song>) {
         val ctrl = controller ?: return
-        if (song.remote != null) {
-            onlineSongs = onlineSongs + (song.id to song)
+        val generation = playGeneration.incrementAndGet()
+        if (song.remote != null || queue.any { it.remote != null }) {
+            val start = queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+            val ordered = if (queue.isEmpty()) listOf(song) else queue.drop(start) + queue.take(start)
+            onlineSongs = onlineSongs + ordered.filter { it.remote != null }.associateBy { it.id }
             currentId = song.id
             scope.launch {
-                val url = try {
-                    withContext(Dispatchers.IO) { online.resolve(song) }
-                } catch (e: Exception) {
-                    null
+                // Resolve stream URLs lazily: start the first track, then append the rest in order
+                suspend fun resolved(s: Song): androidx.media3.common.MediaItem? {
+                    if (s.remote == null) return s.toMediaItem()
+                    val url = try {
+                        withContext(Dispatchers.IO) { online.resolve(s) }
+                    } catch (e: Exception) {
+                        null
+                    }
+                    return url?.let { s.copy(uri = android.net.Uri.parse(it)).toMediaItem() }
                 }
-                if (url == null) {
+                val first = resolved(ordered.first())
+                if (first == null) {
                     toast("Couldn't load \"${song.title}\"")
-                } else {
-                    ctrl.setMediaItems(listOf(song.copy(uri = android.net.Uri.parse(url)).toMediaItem()), 0, 0L)
-                    ctrl.prepare()
-                    ctrl.play()
-                    recordPlay(song.id)
+                    return@launch
+                }
+                if (generation != playGeneration.get()) return@launch
+                ctrl.setMediaItems(listOf(first), 0, 0L)
+                ctrl.prepare()
+                ctrl.play()
+                recordPlay(song.id)
+                for (next in ordered.drop(1)) {
+                    val item = resolved(next) ?: continue
+                    if (generation != playGeneration.get()) return@launch
+                    ctrl.addMediaItem(item)
                 }
             }
             return

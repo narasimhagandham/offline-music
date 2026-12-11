@@ -44,6 +44,8 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -120,6 +122,7 @@ fun SongRow(
     extraMenu: (@Composable (dismiss: () -> Unit) -> Unit)? = null
 ) {
     var menu by remember { mutableStateOf(false) }
+    var showInfo by remember { mutableStateOf(false) }
     ListItem(
         modifier = Modifier.clickable(onClick = onClick),
         colors = if (current) {
@@ -158,11 +161,35 @@ fun SongRow(
                             onClick = { menu = false; actions.onAddToPlaylist(song) }
                         )
                         extraMenu?.invoke { menu = false }
+                        DropdownMenuItem(
+                            text = { Text("Info") },
+                            onClick = { menu = false; showInfo = true }
+                        )
                     }
                 }
             }
         }
     )
+    if (showInfo) {
+        AlertDialog(
+            onDismissRequest = { showInfo = false },
+            confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Close") } },
+            title = { Text(song.title, maxLines = 2) },
+            text = {
+                val uploaded = when {
+                    song.published > 0 -> java.text.SimpleDateFormat("d MMM yyyy, h:mm a", java.util.Locale.getDefault())
+                        .format(java.util.Date(song.published))
+                    song.publishedText.isNotBlank() -> song.publishedText
+                    else -> "Unknown"
+                }
+                Column {
+                    if (song.artist.isNotBlank()) Text("Artist: ${song.artist}")
+                    if (song.duration > 0) Text("Duration: ${formatTime(song.duration)}")
+                    Text("Uploaded: $uploaded")
+                }
+            }
+        )
+    }
 }
 
 @Composable
