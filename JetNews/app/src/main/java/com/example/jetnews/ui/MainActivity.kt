@@ -33,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
@@ -107,7 +108,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-enum class AppScreen { MAIN, SETTINGS, EQUALIZER, QUEUE, ONLINE }
+enum class AppScreen { MAIN, SETTINGS, EQUALIZER, QUEUE }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -206,6 +207,8 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
 
     var favorites by remember { mutableStateOf(store.loadFavorites()) }
     var playlists by remember { mutableStateOf(store.loadPlaylists()) }
+    var onlineFavs by remember { mutableStateOf(store.loadOnlineFavorites()) }
+    val onlineFavIds = remember(onlineFavs) { onlineFavs.map { it.id }.toSet() }
     var playCounts by remember { mutableStateOf(store.loadPlayCounts()) }
     var recents by remember { mutableStateOf(store.loadRecents()) }
 
@@ -223,7 +226,14 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
     var tab by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
     var searchOpen by remember { mutableStateOf(false) }
-    var onlineQuery by remember { mutableStateOf("") }
+    var onlineResults by remember { mutableStateOf<Map<OnlineSource, List<OnlineItem>>>(emptyMap()) }
+    var onlineLoading by remember { mutableStateOf(false) }
+    var onlineErrors by remember { mutableStateOf<List<String>>(emptyList()) }
+    var onlineSongs by remember { mutableStateOf<Map<Long, Song>>(emptyMap()) }
+    var browse by remember { mutableStateOf<OnlineItem?>(null) }
+    var browseTracks by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var browseLoading by remember { mutableStateOf(false) }
+    val online = remember { OnlineMusicRepository(ctx) }
     var sort by remember { mutableStateOf(settings.defaultSort) }
     var sortMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
@@ -244,7 +254,40 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
     var showNewPlaylist by remember { mutableStateOf(false) }
     var songToAdd by remember { mutableStateOf<Song?>(null) }
 
-    val currentSong = currentId?.let { songsById[it] }
+    val currentSong = currentId?.let { id ->
+        songsById[id] ?: onlineSongs[id]?.let { it.copy(isFavorite = it.id in onlineFavIds) }
+    }
+
+    // Search YouTube, YouTube Music and JioSaavn as the user types (debounced)
+    LaunchedEffect(query, searchOpen) {
+        val q = query.trim()
+        if (!searchOpen || q.length < 2) {
+            onlineResults = emptyMap()
+            onlineErrors = emptyList()
+            onlineLoading = false
+            return@LaunchedEffect
+        }
+        delay(600)
+        onlineResults = emptyMap()
+        onlineErrors = emptyList()
+        onlineLoading = true
+        browse = null
+        kotlinx.coroutines.coroutineScope {
+            OnlineSource.entries.map { src ->
+                launch {
+                    try {
+                        val r = withContext(Dispatchers.IO) { online.search(src, q) }
+                        onlineResults = onlineResults + (src to r)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        onlineErrors = onlineErrors + src.label
+                    }
+                }
+            }.forEach { it.join() }
+        }
+        onlineLoading = false
+    }
 
     fun toast(msg: String) {
         scope.launch { snackbar.showSnackbar(msg) }
@@ -346,30 +389,67 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
 
     fun play(song: Song, queue: List<Song>) {
         val ctrl = controller ?: return
-        val startIndex = queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-        ctrl.setMediaItems(queue.map { it.toMediaItem() }, startIndex, 0L)
+        if (song.remote != null) {
+            onlineSongs = onlineSongs + (song.id to song)
+            currentId = song.id
+            scope.launch {
+                val url = try {
+                    withContext(Dispatchers.IO) { online.resolve(song) }
+                } catch (e: Exception) {
+                    null
+                }
+                if (url == null) {
+                    toast("Couldn't load \"${song.title}\"")
+                } else {
+                    ctrl.setMediaItems(listOf(song.copy(uri = android.net.Uri.parse(url)).toMediaItem()), 0, 0L)
+                    ctrl.prepare()
+                    ctrl.play()
+                    recordPlay(song.id)
+                }
+            }
+            return
+        }
+        val localQueue = queue.filter { it.remote == null }
+        val startIndex = localQueue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
+        ctrl.setMediaItems(localQueue.map { it.toMediaItem() }, startIndex, 0L)
         ctrl.prepare()
         ctrl.play()
         currentId = song.id
         recordPlay(song.id)
     }
 
-    fun playOnline(track: OnlineTrack) {
+    fun enqueueOnline(song: Song, next: Boolean) {
         val ctrl = controller ?: return
-        val item = MediaItem.Builder()
-            .setMediaId("online:${track.source.name}:${track.id}")
-            .setUri(track.streamUrl)
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(track.title)
-                    .setArtist(track.artist)
-                    .setArtworkUri(track.thumbnailUrl?.let(android.net.Uri::parse))
-                    .build()
-            )
-            .build()
-        ctrl.setMediaItems(listOf(item), 0, 0L)
-        ctrl.prepare()
-        ctrl.play()
+        scope.launch {
+            val url = try {
+                withContext(Dispatchers.IO) { online.resolve(song) }
+            } catch (e: Exception) {
+                null
+            }
+            if (url == null) {
+                toast("Couldn't load \"${song.title}\"")
+                return@launch
+            }
+            onlineSongs = onlineSongs + (song.id to song)
+            val item = song.copy(uri = android.net.Uri.parse(url)).toMediaItem()
+            if (next) ctrl.addMediaItem(ctrl.currentMediaItemIndex + 1, item) else ctrl.addMediaItem(item)
+            toast(if (next) "Playing next: ${song.title}" else "Added to queue: ${song.title}")
+        }
+    }
+
+    fun openOnline(item: OnlineItem) {
+        browse = item
+        browseTracks = emptyList()
+        browseLoading = true
+        scope.launch {
+            try {
+                browseTracks = withContext(Dispatchers.IO) { online.browse(item) }
+                    .map { it.toSong() }.distinctBy { it.id }
+            } catch (e: Exception) {
+                toast("Couldn't open \"${item.title}\"")
+            }
+            browseLoading = false
+        }
     }
 
     fun shuffleAll(list: List<Song>) {
@@ -396,6 +476,8 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
         val ctrl = controller ?: return
         if (ctrl.mediaItemCount == 0) {
             play(song, listOf(song))
+        } else if (song.remote != null) {
+            enqueueOnline(song, true)
         } else {
             ctrl.addMediaItem(ctrl.currentMediaItemIndex + 1, song.toMediaItem())
             toast("Playing next: ${song.title}")
@@ -406,6 +488,8 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
         val ctrl = controller ?: return
         if (ctrl.mediaItemCount == 0) {
             play(song, listOf(song))
+        } else if (song.remote != null) {
+            enqueueOnline(song, false)
         } else {
             ctrl.addMediaItem(song.toMediaItem())
             toast("Added to queue: ${song.title}")
@@ -413,6 +497,15 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
     }
 
     fun toggleFav(song: Song) {
+        if (song.remote != null) {
+            onlineFavs = if (song.id in onlineFavIds) {
+                onlineFavs.filterNot { it.id == song.id }
+            } else {
+                onlineFavs + song.copy(isFavorite = true, uri = android.net.Uri.EMPTY)
+            }
+            store.saveOnlineFavorites(onlineFavs)
+            return
+        }
         favorites = if (song.id in favorites) favorites - song.id else favorites + song.id
         store.saveFavorites(favorites)
     }
@@ -454,7 +547,8 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
     }
 
     BackHandler(enabled = screen != AppScreen.MAIN) { screen = AppScreen.MAIN }
-    BackHandler(enabled = screen == AppScreen.MAIN && searchOpen) {
+    BackHandler(enabled = screen == AppScreen.MAIN && searchOpen && browse != null) { browse = null }
+    BackHandler(enabled = screen == AppScreen.MAIN && searchOpen && browse == null) {
         searchOpen = false
         query = ""
     }
@@ -468,14 +562,6 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
         )
 
         AppScreen.EQUALIZER -> EqualizerScreen(onBack = { screen = AppScreen.MAIN })
-
-        AppScreen.ONLINE -> OnlineSearchScreen(
-            initialQuery = onlineQuery,
-            isPlaying = isPlaying,
-            onToggle = { togglePlay() },
-            onPlay = { playOnline(it) },
-            onBack = { screen = AppScreen.MAIN }
-        )
 
         AppScreen.QUEUE -> {
             val items = remember(queueVersion, controller) {
@@ -517,13 +603,9 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                             TextField(
                                 value = query,
                                 onValueChange = { query = it },
-                                placeholder = { Text("Search songs, artists, albums") },
+                                placeholder = { Text("Search YouTube, YouTube Music, JioSaavn & device") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = {
-                                    onlineQuery = query
-                                    screen = AppScreen.ONLINE
-                                }),
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = TextFieldDefaults.colors(
                                     focusedContainerColor = Color.Transparent,
@@ -534,7 +616,7 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                             )
                         } else {
                             Column {
-                                Text("Offline Music", fontWeight = FontWeight.Bold)
+                                Text("Beats", fontWeight = FontWeight.Bold)
                                 Text(
                                     "${songs.size} songs",
                                     style = MaterialTheme.typography.labelMedium,
@@ -544,12 +626,6 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                         }
                     },
                     actions = {
-                        IconButton(onClick = {
-                            onlineQuery = query
-                            screen = AppScreen.ONLINE
-                        }) {
-                            Icon(Icons.Default.Language, "Search online (YouTube, YouTube Music, JioSaavn)")
-                        }
                         IconButton(onClick = {
                             if (searchOpen) query = ""
                             searchOpen = !searchOpen
@@ -642,7 +718,71 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
             }
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
-                if (loading) {
+                if (searchOpen && query.isNotBlank()) {
+                    val extra: (Song) -> (@Composable (dismiss: () -> Unit) -> Unit) = { song ->
+                        { dismiss ->
+                            if (song.remote != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Download") },
+                                    onClick = {
+                                        dismiss()
+                                        toast("Downloading \"${song.title}\"…")
+                                        scope.launch {
+                                            val ok = try {
+                                                withContext(Dispatchers.IO) { online.download(song) }
+                                            } catch (e: Exception) {
+                                                false
+                                            }
+                                            toast(if (ok) "Saved to Music/OfflineMusic" else "Download failed")
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    val opened = browse
+                    if (opened != null) {
+                        Column(Modifier.fillMaxSize()) {
+                            Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { browse = null }) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                                }
+                                Text(
+                                    "${opened.title} • ${opened.source.label}",
+                                    Modifier.weight(1f),
+                                    maxLines = 1,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                            }
+                            Box(Modifier.weight(1f)) {
+                                SongList(
+                                    songs = browseTracks.map { it.copy(isFavorite = it.id in onlineFavIds) },
+                                    currentId = currentId,
+                                    isPlaying = isPlaying,
+                                    actions = actions,
+                                    onPlay = { play(it, browseTracks) },
+                                    onShuffle = { shuffleAll(browseTracks) },
+                                    emptyText = if (browseLoading) "Loading…" else "Nothing found",
+                                    extraMenu = extra
+                                )
+                            }
+                        }
+                    } else {
+                        SearchResults(
+                            online = onlineResults,
+                            local = library,
+                            loading = onlineLoading,
+                            errors = onlineErrors,
+                            currentId = currentId,
+                            isPlaying = isPlaying,
+                            favIds = onlineFavIds,
+                            actions = actions,
+                            onPlay = ::play,
+                            onOpen = ::openOnline,
+                            extraMenu = extra
+                        )
+                    }
+                } else if (loading) {
                     Text("Scanning your music…", Modifier.align(Alignment.Center))
                 } else {
                     val tabContent: @Composable (Int) -> Unit = { t ->
@@ -698,7 +838,10 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                             )
 
                             3 -> {
-                                val favs = library.filter { it.isFavorite }
+                                val q = query.trim()
+                                val favs = library.filter { it.isFavorite } + onlineFavs.filter {
+                                    q.isEmpty() || it.title.contains(q, true) || it.artist.contains(q, true)
+                                }
                                 SongList(
                                     songs = favs,
                                     currentId = currentId,

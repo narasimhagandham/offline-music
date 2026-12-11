@@ -97,8 +97,21 @@ fun ArtThumb(art: Uri?, sizeDp: Int, round: Boolean = false) {
     }
 }
 
+fun Song.subtitle(): String {
+    val parts = mutableListOf<String>()
+    if (artist.isNotBlank()) parts += artist
+    if (duration > 0) parts += formatTime(duration)
+    if (published > 0) {
+        parts += java.text.SimpleDateFormat("d MMM yyyy, h:mm a", java.util.Locale.getDefault()).format(java.util.Date(published))
+    } else if (publishedText.isNotBlank()) {
+        parts += publishedText
+    }
+    remote?.let { r -> OnlineSource.entries.firstOrNull { it.name == r }?.let { parts += it.label } }
+    return parts.joinToString(" • ")
+}
+
 @Composable
-private fun SongRow(
+fun SongRow(
     song: Song,
     current: Boolean,
     isPlaying: Boolean,
@@ -118,7 +131,7 @@ private fun SongRow(
         headlineContent = {
             Text(song.title, maxLines = 1, fontWeight = if (current) FontWeight.Bold else null)
         },
-        supportingContent = { Text("${song.artist} • ${formatTime(song.duration)}", maxLines = 1) },
+        supportingContent = { Text(song.subtitle(), maxLines = 1) },
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (current && isPlaying) Icon(Icons.Default.Equalizer, "Playing", tint = MaterialTheme.colorScheme.primary)

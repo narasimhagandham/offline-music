@@ -2,214 +2,328 @@ package com.example.jetnews.ui
 
 import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import java.io.File
-import java.io.IOException
-import java.io.InputStream
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
-import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.channel.ChannelInfo
+import org.schabi.newpipe.extractor.channel.ChannelInfoItem
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
-import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeStreamLinkHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
-
-private const val JIOSAAVN_API = "https://saavn.dev/api"
-private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0"
+import java.util.concurrent.TimeUnit
 
 enum class OnlineSource(val label: String) {
     YouTube("YouTube"),
     YouTubeMusic("YouTube Music"),
-    JioSaavn("JioSaavn"),
+    JioSaavn("JioSaavn")
 }
 
-/** [streamUrl] is null for YouTube results until [OnlineMusicRepository.resolve] is called. */
-data class OnlineTrack(
-    val id: String,
-    val title: String,
-    val artist: String,
-    val thumbnailUrl: String?,
+enum class OnlineKind { SONG, VIDEO, ALBUM, PLAYLIST, CHANNEL }
+
+data class OnlineItem(
     val source: OnlineSource,
-    val streamUrl: String? = null,
+    val kind: OnlineKind,
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val thumbnail: String?,
+    val durationSec: Long = 0L,
+    val published: Long = 0L,
+    val publishedText: String = "",
+    val count: Long = 0L,
+    val streamUrl: String? = null
+) {
+    val isTrack get() = kind == OnlineKind.SONG || kind == OnlineKind.VIDEO
+}
+
+fun OnlineItem.toSong(): Song = Song(
+    id = onlineSongId(source, key),
+    title = title,
+    artist = subtitle,
+    album = source.label,
+    duration = durationSec * 1000L,
+    uri = Uri.EMPTY,
+    artUri = thumbnail?.let { Uri.parse(it) } ?: Uri.EMPTY,
+    published = published,
+    publishedText = publishedText,
+    remote = source.name,
+    remoteKey = key,
+    remoteUrl = streamUrl
 )
 
-data class OnlineResult(val source: OnlineSource, val tracks: List<OnlineTrack>, val error: String? = null)
+// Online tracks get stable negative ids so they never clash with MediaStore ids
+fun onlineSongId(source: OnlineSource, key: String): Long =
+    -((("${source.name}:$key").hashCode().toLong() and 0x7fffffffL) + 1L)
 
-class OnlineMusicRepository(private val context: Context) {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
+private const val SAAVN_API = "https://www.jiosaavn.com/api.php"
+private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+
+private val http: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
-    private val initialized = AtomicBoolean(false)
-
-    private fun ensureInit() {
-        if (initialized.compareAndSet(false, true)) NewPipe.init(OkHttpDownloader(client))
-    }
-
-    /** Searches every source in parallel; a failing source doesn't affect the others. */
-    suspend fun search(query: String): List<OnlineResult> = coroutineScope {
-        OnlineSource.entries.map { source ->
-            async(Dispatchers.IO) {
-                try {
-                    val tracks = if (source == OnlineSource.JioSaavn) searchJioSaavn(query) else searchYouTube(query, source)
-                    OnlineResult(source, tracks)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    OnlineResult(source, emptyList(), e.message ?: e.javaClass.simpleName)
-                }
-            }
-        }.awaitAll()
-    }
-
-    private fun searchYouTube(query: String, source: OnlineSource): List<OnlineTrack> {
-        ensureInit()
-        val service = ServiceList.YouTube
-        val filter = if (source == OnlineSource.YouTubeMusic) {
-            YoutubeSearchQueryHandlerFactory.MUSIC_SONGS
-        } else {
-            YoutubeSearchQueryHandlerFactory.VIDEOS
-        }
-        val handler = service.searchQHFactory.fromQuery(query, listOf(filter), "")
-        return SearchInfo.getInfo(service, handler).relatedItems
-            .filterIsInstance<StreamInfoItem>()
-            .mapNotNull { item ->
-                val id = runCatching { YoutubeStreamLinkHandlerFactory.getInstance().getId(item.url) }.getOrNull()
-                    ?: return@mapNotNull null
-                OnlineTrack(id, item.name, item.uploaderName.orEmpty(), item.thumbnails.bestUrl(), source)
-            }
-    }
-
-    private fun searchJioSaavn(query: String): List<OnlineTrack> {
-        val url = "$JIOSAAVN_API/search/songs".toHttpUrl().newBuilder()
-            .addQueryParameter("query", query)
-            .addQueryParameter("limit", "20")
-            .build()
-        val json = client.newCall(okhttp3.Request.Builder().url(url).build()).execute().use {
-            if (!it.isSuccessful) throw IOException("JioSaavn: HTTP ${it.code}")
-            JSONObject(it.body.string())
-        }
-        val results = json.optJSONObject("data")?.optJSONArray("results") ?: return emptyList()
-        return (0 until results.length()).mapNotNull { i ->
-            val song = results.getJSONObject(i)
-            val audio = song.optJSONArray("downloadUrl").bestUrl() ?: return@mapNotNull null
-            OnlineTrack(
-                id = song.getString("id"),
-                title = song.getString("name").unescapeHtml(),
-                artist = song.optJSONObject("artists")?.optJSONArray("primary")?.let { artists ->
-                    (0 until artists.length()).joinToString { artists.getJSONObject(it).optString("name") }
-                }.orEmpty().unescapeHtml(),
-                thumbnailUrl = song.optJSONArray("image").bestUrl(),
-                source = OnlineSource.JioSaavn,
-                streamUrl = audio,
-            )
-        }
-    }
-
-    /** Returns [track] with a direct audio URL. YouTube URLs expire, so call this right before playing or saving. */
-    suspend fun resolve(track: OnlineTrack): OnlineTrack {
-        if (track.streamUrl != null) return track
-        return withContext(Dispatchers.IO) {
-            ensureInit()
-            val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=${track.id}")
-            val streams = info.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
-            val audio = streams.filter { it.format?.suffix == "m4a" }.ifEmpty { streams }
-                .maxByOrNull(AudioStream::getAverageBitrate)
-                ?: throw IOException("No playable audio stream found")
-            track.copy(streamUrl = audio.content)
-        }
-    }
-
-    /** Saves the track to Music/OfflineMusic and returns the file name. */
-    suspend fun download(track: OnlineTrack): String = withContext(Dispatchers.IO) {
-        val url = requireNotNull(resolve(track).streamUrl)
-        client.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", USER_AGENT).build()).execute().use {
-            if (!it.isSuccessful) throw IOException("Download failed: HTTP ${it.code}")
-            val mime = it.header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
-            val mp3 = mime == "audio/mpeg" || url.substringBefore('?').endsWith(".mp3")
-            val ext = if (mp3) "mp3" else "m4a"
-            val name = "${track.title} - ${track.artist}".replace(Regex("[\\\\/:*?\"<>|]"), "_").take(100) + ".$ext"
-            save(name, if (mp3) "audio/mpeg" else "audio/mp4", it.body.byteStream())
-            name
-        }
-    }
-
-    private fun save(name: String, mime: String, input: InputStream) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.Audio.Media.DISPLAY_NAME, name)
-                put(MediaStore.Audio.Media.MIME_TYPE, mime)
-                put(MediaStore.Audio.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MUSIC}/OfflineMusic")
-                put(MediaStore.Audio.Media.IS_PENDING, 1)
-            }
-            val resolver = context.contentResolver
-            val uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
-                ?: throw IOException("Could not create file")
-            try {
-                resolver.openOutputStream(uri)!!.use { input.copyTo(it) }
-                resolver.update(uri, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
-            } catch (e: Exception) {
-                resolver.delete(uri, null, null)
-                throw e
-            }
-        } else {
-            val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "OfflineMusic").apply { mkdirs() }
-            File(dir, name).outputStream().use { input.copyTo(it) }
-        }
-    }
 }
 
-/** NewPipeExtractor downloader backed by OkHttp. */
-private class OkHttpDownloader(private val client: OkHttpClient) : Downloader() {
+private class OkHttpDownloader : Downloader() {
     override fun execute(request: Request): Response {
         val method = request.httpMethod()
-        val body = request.dataToSend()?.toRequestBody() ?: if (method == "POST") ByteArray(0).toRequestBody() else null
-        val builder = okhttp3.Request.Builder()
-            .url(request.url())
-            .method(method, body)
-            .header("User-Agent", USER_AGENT)
+        val data = request.dataToSend()
+        val builder = okhttp3.Request.Builder().url(request.url())
+        builder.header("User-Agent", UA)
         request.headers().forEach { (name, values) ->
             builder.removeHeader(name)
             values.forEach { builder.addHeader(name, it) }
         }
-        client.newCall(builder.build()).execute().use { response ->
-            if (response.code == 429) throw ReCaptchaException("Rate limited by YouTube", request.url())
-            return Response(
-                response.code,
-                response.message,
-                response.headers.toMultimap(),
-                response.body.string(),
-                response.request.url.toString(),
-            )
+        val body = when {
+            data != null -> data.toRequestBody()
+            method == "POST" -> ByteArray(0).toRequestBody()
+            else -> null
+        }
+        builder.method(method, body)
+        http.newCall(builder.build()).execute().use { r ->
+            if (r.code == 429) throw ReCaptchaException("Rate limited", request.url())
+            return Response(r.code, r.message, r.headers.toMultimap(), r.body?.string(), r.request.url.toString())
         }
     }
 }
 
-private fun List<Image>.bestUrl(): String? = maxByOrNull { it.height }?.url
+private object NewPipeInit {
+    private var done = false
 
-private fun JSONArray?.bestUrl(): String? =
-    if (this == null || length() == 0) null else getJSONObject(length() - 1).optString("url").ifEmpty { null }
+    @Synchronized
+    fun ensure() {
+        if (!done) {
+            NewPipe.init(OkHttpDownloader())
+            done = true
+        }
+    }
+}
 
-private fun String.unescapeHtml() = replace("&quot;", "\"").replace("&amp;", "&").replace("&#039;", "'")
+class OnlineMusicRepository(private val context: Context) {
+
+    /** Blocking; call from a background dispatcher. */
+    fun search(source: OnlineSource, query: String): List<OnlineItem> = when (source) {
+        OnlineSource.YouTube -> searchYoutube(
+            source, query,
+            listOf(
+                YoutubeSearchQueryHandlerFactory.VIDEOS to OnlineKind.VIDEO,
+                YoutubeSearchQueryHandlerFactory.CHANNELS to OnlineKind.CHANNEL,
+                YoutubeSearchQueryHandlerFactory.PLAYLISTS to OnlineKind.PLAYLIST
+            )
+        )
+        OnlineSource.YouTubeMusic -> searchYoutube(
+            source, query,
+            listOf(
+                YoutubeSearchQueryHandlerFactory.MUSIC_SONGS to OnlineKind.SONG,
+                YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS to OnlineKind.ALBUM,
+                YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS to OnlineKind.PLAYLIST
+            )
+        )
+        OnlineSource.JioSaavn -> searchSaavn(query)
+    }
+
+    /** Tracks inside a channel, album or playlist. Blocking. */
+    fun browse(item: OnlineItem): List<OnlineItem> {
+        if (item.source == OnlineSource.JioSaavn) return saavnAlbumTracks(item.key)
+        NewPipeInit.ensure()
+        val service = ServiceList.YouTube
+        val trackKind = if (item.source == OnlineSource.YouTubeMusic) OnlineKind.SONG else OnlineKind.VIDEO
+        val streams: List<StreamInfoItem> = if (item.kind == OnlineKind.CHANNEL) {
+            val info = ChannelInfo.getInfo(service, item.key)
+            val tab = info.tabs.firstOrNull { ChannelTabs.VIDEOS in it.contentFilters } ?: info.tabs.firstOrNull()
+                ?: return emptyList()
+            ChannelTabInfo.getInfo(service, tab).relatedItems.filterIsInstance<StreamInfoItem>()
+        } else {
+            PlaylistInfo.getInfo(service, item.key).relatedItems.filterIsInstance<StreamInfoItem>()
+        }
+        return streams.map { it.toOnline(item.source, trackKind) }
+    }
+
+    /** Direct audio URL for playback. Blocking. YouTube URLs expire, so resolve right before playing. */
+    fun resolve(song: Song): String? {
+        song.remoteUrl?.let { return it }
+        NewPipeInit.ensure()
+        val info = StreamInfo.getInfo(ServiceList.YouTube, song.remoteKey)
+        val usable = info.audioStreams.filter { it.isUrl }
+        val best = usable
+            .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+            .sortedWith(compareByDescending<AudioStream> { it.format?.suffix == "m4a" }.thenByDescending { it.averageBitrate })
+            .firstOrNull() ?: usable.maxByOrNull { it.averageBitrate }
+        return best?.content
+    }
+
+    /** Saves the track to Music/OfflineMusic. Blocking. */
+    fun download(song: Song): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        val url = resolve(song) ?: return false
+        val name = song.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80)
+        val values = ContentValues().apply {
+            put(MediaStore.Audio.Media.DISPLAY_NAME, "$name.m4a")
+            put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
+            put(MediaStore.Audio.Media.TITLE, song.title)
+            put(MediaStore.Audio.Media.ARTIST, song.artist)
+            put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/OfflineMusic")
+            put(MediaStore.Audio.Media.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val target = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+        return try {
+            http.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", UA).build()).execute().use { r ->
+                val body = r.body ?: error("empty body")
+                resolver.openOutputStream(target)!!.use { out -> body.byteStream().copyTo(out) }
+            }
+            resolver.update(target, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
+            true
+        } catch (e: Exception) {
+            resolver.delete(target, null, null)
+            false
+        }
+    }
+
+    private fun searchYoutube(
+        source: OnlineSource,
+        query: String,
+        filters: List<Pair<String, OnlineKind>>
+    ): List<OnlineItem> {
+        NewPipeInit.ensure()
+        val service = ServiceList.YouTube
+        val out = mutableListOf<OnlineItem>()
+        var firstError: Exception? = null
+        for ((filter, kind) in filters) {
+            try {
+                val handler = service.searchQHFactory.fromQuery(query, listOf(filter), "")
+                val items = SearchInfo.getInfo(service, handler).relatedItems.take(15)
+                items.forEach { item ->
+                    when (item) {
+                        is StreamInfoItem -> out += item.toOnline(source, kind)
+                        is PlaylistInfoItem -> out += OnlineItem(
+                            source, if (kind == OnlineKind.ALBUM) OnlineKind.ALBUM else OnlineKind.PLAYLIST,
+                            item.url, item.name, item.uploaderName.orEmpty(),
+                            item.thumbnails.firstOrNull()?.url, count = item.streamCount
+                        )
+                        is ChannelInfoItem -> out += OnlineItem(
+                            source, OnlineKind.CHANNEL, item.url, item.name,
+                            if (item.subscriberCount >= 0) "${item.subscriberCount} subscribers" else "Channel",
+                            item.thumbnails.firstOrNull()?.url
+                        )
+                        else -> Unit
+                    }
+                }
+            } catch (e: Exception) {
+                if (firstError == null) firstError = e
+            }
+        }
+        if (out.isEmpty() && firstError != null) throw firstError
+        return out
+    }
+
+    private fun StreamInfoItem.toOnline(source: OnlineSource, kind: OnlineKind) = OnlineItem(
+        source = source,
+        kind = kind,
+        key = url,
+        title = name,
+        subtitle = uploaderName.orEmpty(),
+        thumbnail = thumbnails.firstOrNull()?.url,
+        durationSec = duration.coerceAtLeast(0L),
+        published = uploadDate?.offsetDateTime()?.toInstant()?.toEpochMilli() ?: 0L,
+        publishedText = textualUploadDate.orEmpty()
+    )
+
+    private fun searchSaavn(query: String): List<OnlineItem> {
+        val q = Uri.encode(query)
+        val out = mutableListOf<OnlineItem>()
+        val songs = saavnCall("search.getResults", "n=20&p=1&q=$q").optJSONArray("results")
+        if (songs != null) {
+            for (i in 0 until songs.length()) songs.optJSONObject(i)?.toSaavnTrack()?.let { out += it }
+        }
+        try {
+            val albums = saavnCall("search.getAlbumResults", "n=10&p=1&q=$q").optJSONArray("results")
+            if (albums != null) {
+                for (i in 0 until albums.length()) {
+                    val a = albums.optJSONObject(i) ?: continue
+                    val id = a.optString("id")
+                    if (id.isBlank()) continue
+                    out += OnlineItem(
+                        OnlineSource.JioSaavn, OnlineKind.ALBUM, id, a.optString("title").unescape(),
+                        a.optString("subtitle").unescape().ifBlank { a.optString("year") }, a.saavnImage()
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    private fun saavnAlbumTracks(id: String): List<OnlineItem> {
+        val json = saavnCall("content.getAlbumDetails", "albumid=${Uri.encode(id)}")
+        val songs = json.optJSONArray("list") ?: json.optJSONArray("songs") ?: return emptyList()
+        return (0 until songs.length()).mapNotNull { songs.optJSONObject(it)?.toSaavnTrack() }
+    }
+
+    // Calls JioSaavn's own web endpoint directly, so no third-party gateway is needed
+    private fun saavnCall(call: String, params: String): JSONObject =
+        getJson("$SAAVN_API?__call=$call&_format=json&_marker=0&api_version=4&ctx=web6dot0&$params")
+
+    private fun getJson(url: String): JSONObject {
+        http.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", UA).build()).execute().use { r ->
+            if (!r.isSuccessful) error("HTTP ${r.code}")
+            return JSONObject(r.body?.string().orEmpty())
+        }
+    }
+
+    private fun JSONObject.saavnImage(): String? =
+        optString("image").takeIf { it.isNotBlank() }?.replace("150x150", "500x500")?.replace("50x50", "500x500")
+
+    private fun decryptSaavnUrl(encrypted: String): String? = try {
+        val cipher = javax.crypto.Cipher.getInstance("DES/ECB/PKCS5Padding")
+        cipher.init(
+            javax.crypto.Cipher.DECRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec("38346591".toByteArray(), "DES")
+        )
+        String(cipher.doFinal(android.util.Base64.decode(encrypted, android.util.Base64.DEFAULT)))
+            .replace("http://", "https://")
+            .replace("_96.mp4", "_160.mp4")
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun JSONObject.toSaavnTrack(): OnlineItem? {
+        val id = optString("id")
+        if (id.isBlank()) return null
+        val more = optJSONObject("more_info") ?: return null
+        val url = decryptSaavnUrl(more.optString("encrypted_media_url")) ?: return null
+        val artists = more.optJSONObject("artistMap")?.optJSONArray("primary_artists")?.let { a ->
+            (0 until a.length()).joinToString(", ") { a.getJSONObject(it).optString("name") }
+        }.orEmpty()
+        return OnlineItem(
+            OnlineSource.JioSaavn, OnlineKind.SONG, id,
+            optString("title").unescape(),
+            artists.ifBlank { optString("subtitle") }.unescape(),
+            saavnImage(),
+            durationSec = more.optString("duration").toLongOrNull() ?: 0L,
+            publishedText = more.optString("release_date").takeIf { it != "null" }.orEmpty(),
+            streamUrl = url
+        )
+    }
+
+    private fun String.unescape() =
+        replace("&quot;", "\"").replace("&amp;", "&").replace("&#039;", "'").replace("&lt;", "<").replace("&gt;", ">")
+}

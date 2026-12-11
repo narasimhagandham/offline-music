@@ -21,7 +21,12 @@ data class Song(
     val artUri: Uri,
     val folder: String = "",
     val dateAdded: Long = 0L,
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+    val published: Long = 0L,
+    val publishedText: String = "",
+    val remote: String? = null,
+    val remoteKey: String = "",
+    val remoteUrl: String? = null
 )
 
 data class Playlist(val id: String, val name: String, val songIds: List<Long>)
@@ -133,6 +138,56 @@ class MusicStore(context: Context) {
 
     fun saveFavorites(ids: Set<Long>) {
         prefs.edit().putStringSet("favorites", ids.map { it.toString() }.toSet()).apply()
+    }
+
+    fun loadOnlineFavorites(): List<Song> {
+        val arr = try {
+            JSONArray(prefs.getString("online_favorites", "[]"))
+        } catch (e: Exception) {
+            return emptyList()
+        }
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val remote = o.optString("remote")
+            val key = o.optString("key")
+            val source = OnlineSource.entries.firstOrNull { it.name == remote } ?: return@mapNotNull null
+            if (key.isBlank()) return@mapNotNull null
+            val art = o.optString("art")
+            Song(
+                id = onlineSongId(source, key),
+                title = o.optString("title"),
+                artist = o.optString("artist"),
+                album = source.label,
+                duration = o.optLong("duration"),
+                uri = Uri.EMPTY,
+                artUri = if (art.isBlank()) Uri.EMPTY else Uri.parse(art),
+                published = o.optLong("published"),
+                publishedText = o.optString("publishedText"),
+                remote = remote,
+                remoteKey = key,
+                remoteUrl = o.optString("url").takeIf { it.isNotBlank() },
+                isFavorite = true
+            )
+        }
+    }
+
+    fun saveOnlineFavorites(songs: List<Song>) {
+        val arr = JSONArray()
+        songs.forEach {
+            arr.put(
+                JSONObject()
+                    .put("remote", it.remote)
+                    .put("key", it.remoteKey)
+                    .put("title", it.title)
+                    .put("artist", it.artist)
+                    .put("duration", it.duration)
+                    .put("art", it.artUri.toString())
+                    .put("published", it.published)
+                    .put("publishedText", it.publishedText)
+                    .put("url", it.remoteUrl.orEmpty())
+            )
+        }
+        prefs.edit().putString("online_favorites", arr.toString()).apply()
     }
 
     fun loadPlaylists(): List<Playlist> {

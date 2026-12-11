@@ -16,19 +16,13 @@
 
 ########################################################################
 #
-# Updates dependencies for all Compose samples
-# Note: Jetcaster is temporarily excluded as it is using alpha libraries
-# which we don't want to upgrade in parallel with stable releases.
+# Updates dependencies for the Beats app
 #
-# Example: To run build over all projects run:
+# Example: To update dependencies run:
 #     ./scripts/updateDeps.sh
 #
 ########################################################################
 
 set -xe
 
-cd Jetchat; ./gradlew versionCatalogUpdate; cd ..
-cd JetLagged; ./gradlew versionCatalogUpdate; cd ..
 cd JetNews; ./gradlew versionCatalogUpdate; cd ..
-cd Jetsnack; ./gradlew versionCatalogUpdate; cd ..
-cd Reply; ./gradlew versionCatalogUpdate; cd ..
