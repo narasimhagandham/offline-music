@@ -3,6 +3,7 @@ package com.example.jetnews.ui
 import android.content.Context
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -19,10 +20,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -36,6 +39,7 @@ data class FxSettings(
     val bands: List<Int> = emptyList(),
     val bass: Int = 0,
     val virtualizer: Int = 0,
+    val loudnessGainMb: Int = 0,
     val preset: String = "Flat"
 )
 
@@ -44,6 +48,7 @@ object AudioFx {
     private var eq: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var virt: Virtualizer? = null
+    private var loudness: LoudnessEnhancer? = null
     private var appContext: Context? = null
 
     var info by mutableStateOf<FxInfo?>(null)
@@ -71,6 +76,7 @@ object AudioFx {
             bands = p.getString("bands", "").orEmpty().split(',').mapNotNull { it.toIntOrNull() },
             bass = p.getInt("bass", 0),
             virtualizer = p.getInt("virtualizer", 0),
+            loudnessGainMb = p.getInt("loudness_gain_mb", 0),
             preset = p.getString("preset", "Flat") ?: "Flat"
         )
     }
@@ -104,6 +110,11 @@ object AudioFx {
         } catch (e: Exception) {
             virt = null
         }
+        try {
+            loudness = LoudnessEnhancer(sessionId)
+        } catch (e: Exception) {
+            loudness = null
+        }
         applyAll()
     }
 
@@ -111,9 +122,12 @@ object AudioFx {
         runCatching { eq?.release() }
         runCatching { bassBoost?.release() }
         runCatching { virt?.release() }
+        runCatching { loudness?.release() }
         eq = null
         bassBoost = null
         virt = null
+        loudness = null
+        info = null
     }
 
     private fun applyAll() {
@@ -139,6 +153,12 @@ object AudioFx {
                 v.enabled = s.enabled && s.virtualizer > 0
             }
         }
+        loudness?.let { l ->
+            runCatching {
+                l.setTargetGain(s.loudnessGainMb)
+                l.enabled = s.enabled && s.loudnessGainMb > 0
+            }
+        }
     }
 
     /** Applies the change to the live effects; call [persist] once the user is done dragging. */
@@ -155,6 +175,7 @@ object AudioFx {
             .putString("bands", s.bands.joinToString(","))
             .putInt("bass", s.bass)
             .putInt("virtualizer", s.virtualizer)
+            .putInt("loudness_gain_mb", s.loudnessGainMb)
             .putString("preset", s.preset)
             .apply()
     }
@@ -172,14 +193,42 @@ object AudioFx {
     }
 }
 
+fun formatFrequencyHz(hz: Int): String = if (hz >= 1000) {
+    val khz = hz / 1000f
+    val text = if (hz % 1000 == 0) (hz / 1000).toString() else "%.1f".format(khz)
+    "$text kHz"
+} else {
+    "$hz Hz"
+}
+
 @Composable
 fun EqualizerScreen(onBack: () -> Unit) {
     val s = AudioFx.settings
     val info = AudioFx.info
 
-    SubScreen(title = "Equalizer", onBack = onBack) {
+    SubScreen(
+        title = "Equalizer",
+        onBack = onBack,
+        actions = {
+            if (info != null) {
+                TextButton(onClick = {
+                    AudioFx.update(
+                        FxSettings(
+                            enabled = s.enabled,
+                            bands = List(info.bandCount) { 0 },
+                            bass = 0,
+                            virtualizer = 0,
+                            loudnessGainMb = 0,
+                            preset = "Flat"
+                        )
+                    )
+                    AudioFx.persist()
+                }) { Text("Reset") }
+            }
+        }
+    ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "Enable equalizer",
                     Modifier.weight(1f),
@@ -223,9 +272,12 @@ fun EqualizerScreen(onBack: () -> Unit) {
             Text("Bands", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             bands.forEachIndexed { i, level ->
                 val hz = info.centerFreqsHz.getOrNull(i) ?: 0
-                val label = if (hz >= 1000) "${hz / 1000} kHz" else "$hz Hz"
-                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text(label, Modifier.padding(end = 8.dp).weight(0.25f), style = MaterialTheme.typography.labelLarge)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        formatFrequencyHz(hz),
+                        Modifier.padding(end = 8.dp).weight(0.25f),
+                        style = MaterialTheme.typography.labelLarge
+                    )
                     Slider(
                         value = level.toFloat(),
                         onValueChange = {
@@ -234,7 +286,7 @@ fun EqualizerScreen(onBack: () -> Unit) {
                         },
                         onValueChangeFinished = { AudioFx.persist() },
                         valueRange = info.minLevel.toFloat()..info.maxLevel.toFloat(),
-                        modifier = Modifier.weight(0.6f)
+                        modifier = Modifier.weight(0.55f)
                     )
                     Text(
                         "%+.1f dB".format(level / 100f),
@@ -246,19 +298,27 @@ fun EqualizerScreen(onBack: () -> Unit) {
 
             Spacer(Modifier.height(16.dp))
             Text("Effects", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-            Text("Bass boost", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(8.dp))
+            Text("Bass boost (${s.bass / 10}%)", style = MaterialTheme.typography.labelLarge)
             Slider(
                 value = s.bass.toFloat(),
                 onValueChange = { AudioFx.update(s.copy(enabled = true, bass = it.toInt())) },
                 onValueChangeFinished = { AudioFx.persist() },
                 valueRange = 0f..1000f
             )
-            Text("Surround (virtualizer)", style = MaterialTheme.typography.labelLarge)
+            Text("Surround (virtualizer ${s.virtualizer / 10}%)", style = MaterialTheme.typography.labelLarge)
             Slider(
                 value = s.virtualizer.toFloat(),
                 onValueChange = { AudioFx.update(s.copy(enabled = true, virtualizer = it.toInt())) },
                 onValueChangeFinished = { AudioFx.persist() },
                 valueRange = 0f..1000f
+            )
+            Text("Loudness boost (+%.1f dB)".format(s.loudnessGainMb / 100f), style = MaterialTheme.typography.labelLarge)
+            Slider(
+                value = s.loudnessGainMb.toFloat(),
+                onValueChange = { AudioFx.update(s.copy(enabled = true, loudnessGainMb = it.toInt())) },
+                onValueChangeFinished = { AudioFx.persist() },
+                valueRange = 0f..1500f
             )
             Spacer(Modifier.height(24.dp))
         }

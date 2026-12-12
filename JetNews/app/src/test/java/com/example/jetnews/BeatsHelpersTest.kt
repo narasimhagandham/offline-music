@@ -1,0 +1,63 @@
+package com.example.jetnews
+
+import com.example.jetnews.ui.OnlineSource
+import com.example.jetnews.ui.QueueItem
+import com.example.jetnews.ui.SaavnQuality
+import com.example.jetnews.ui.applySaavnQuality
+import com.example.jetnews.ui.buildStableQueueKeys
+import com.example.jetnews.ui.formatFrequencyHz
+import com.example.jetnews.ui.formatTime
+import com.example.jetnews.ui.onlineSongId
+import com.example.jetnews.ui.unescapeHtml
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BeatsHelpersTest {
+    @Test
+    fun formatTime_formatsMinutesAndSeconds() {
+        assertEquals("0:00", formatTime(0L))
+        assertEquals("0:09", formatTime(9_000L))
+        assertEquals("3:45", formatTime(225_000L))
+    }
+
+    @Test
+    fun formatFrequencyHz_formatsHzAndDecimalKhz() {
+        assertEquals("60 Hz", formatFrequencyHz(60))
+        assertEquals("1 kHz", formatFrequencyHz(1000))
+        assertEquals("1.5 kHz", formatFrequencyHz(1500))
+    }
+
+    @Test
+    fun onlineSongId_isNegativeAndDeterministic() {
+        val a1 = onlineSongId(OnlineSource.YouTube, "abc")
+        val a2 = onlineSongId(OnlineSource.YouTube, "abc")
+        val b = onlineSongId(OnlineSource.YouTubeMusic, "abc")
+        assertTrue(a1 < 0L)
+        assertEquals(a1, a2)
+        assertNotEquals(a1, b)
+    }
+
+    @Test
+    fun applySaavnQuality_updatesBitrateSuffix() {
+        val url = "https://aac.saavncdn.com/123/abc_96.mp4"
+        assertEquals("https://aac.saavncdn.com/123/abc_160.mp4", applySaavnQuality(url, SaavnQuality.MEDIUM))
+        assertEquals("https://aac.saavncdn.com/123/abc_320.mp4", applySaavnQuality(url, SaavnQuality.HIGH))
+    }
+
+    @Test
+    fun unescapeHtml_decodesEntities() {
+        assertEquals("Tom & Jerry's \"Show\"", unescapeHtml("Tom &amp; Jerry&#039;s &quot;Show&quot;"))
+    }
+
+    @Test
+    fun buildStableQueueKeys_handlesDuplicateItems() {
+        val items = listOf(
+            QueueItem("10", "A", "Artist", null),
+            QueueItem("20", "B", "Artist", null),
+            QueueItem("10", "A", "Artist", null)
+        )
+        assertEquals(listOf("10#1", "20#1", "10#2"), buildStableQueueKeys(items))
+    }
+}

@@ -1,15 +1,15 @@
 package com.example.jetnews.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -19,7 +19,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -45,14 +44,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SubScreen(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
+fun SubScreen(
+    title: String,
+    onBack: () -> Unit,
+    actions: @Composable () -> Unit = {},
+    content: @Composable BoxScope.() -> Unit
+) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -134,6 +136,27 @@ fun SettingsScreen(
             ) { onChange(settings.copy(lowPower = it)) }
 
             HorizontalDivider()
+            SectionTitle("Streaming & audio quality")
+            Text(
+                "JioSaavn streaming & download quality",
+                Modifier.padding(horizontal = 20.dp),
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SaavnQuality.entries.forEach { q ->
+                    FilterChip(
+                        selected = settings.saavnQuality == q,
+                        onClick = { onChange(settings.copy(saavnQuality = q)) },
+                        label = { Text(q.label) }
+                    )
+                }
+            }
+
+            HorizontalDivider()
             SectionTitle("Music language")
             Text(
                 "Weekly and top 20 songs on the Discover tab follow these languages",
@@ -143,7 +166,7 @@ fun SettingsScreen(
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 MUSIC_LANGUAGES.forEach { lang ->
                     val on = lang in settings.musicLanguages
@@ -193,8 +216,9 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodyLarge
             )
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SortOrder.entries.forEach { order ->
                     FilterChip(
@@ -250,6 +274,15 @@ fun SettingsScreen(
     }
 }
 
+fun buildStableQueueKeys(items: List<QueueItem>): List<String> {
+    val seen = HashMap<String, Int>()
+    return items.map { item ->
+        val occ = (seen[item.mediaId] ?: 0) + 1
+        seen[item.mediaId] = occ
+        "${item.mediaId}#$occ"
+    }
+}
+
 @Composable
 fun QueueScreen(
     items: List<QueueItem>,
@@ -260,6 +293,7 @@ fun QueueScreen(
     onClear: () -> Unit,
     onBack: () -> Unit
 ) {
+    val keys = remember(items) { buildStableQueueKeys(items) }
     SubScreen(
         title = "Queue (${items.size})",
         onBack = onBack,
@@ -273,7 +307,7 @@ fun QueueScreen(
             Text("The queue is empty", Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
-                itemsIndexed(items, key = { i, item -> "${item.mediaId}#$i" }) { i, item ->
+                itemsIndexed(items, key = { i, _ -> keys[i] }) { i, item ->
                     val current = i == currentIndex
                     ListItem(
                         modifier = Modifier.clickable { onPlayAt(i) },

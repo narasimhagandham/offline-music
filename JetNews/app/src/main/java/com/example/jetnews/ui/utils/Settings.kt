@@ -16,6 +16,12 @@ enum class ThemeMode(val label: String) {
     AMOLED("AMOLED black")
 }
 
+enum class SaavnQuality(val label: String, val suffix: String) {
+    LOW("96 kbps", "_96.mp4"),
+    MEDIUM("160 kbps", "_160.mp4"),
+    HIGH("320 kbps", "_320.mp4")
+}
+
 data class AppSettings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
@@ -26,11 +32,24 @@ data class AppSettings(
     val lowPower: Boolean = false,
     val reduceAnimations: Boolean = false,
     val offlineSongs: Boolean = true,
+    val saavnQuality: SaavnQuality = SaavnQuality.MEDIUM,
     val musicLanguages: Set<String> = emptySet(),
     val followedChannels: List<FollowedChannel> = emptyList()
 )
 
-val MUSIC_LANGUAGES = listOf("Telugu", "Tamil", "Hindi", "Punjabi", "English")
+val MUSIC_LANGUAGES = listOf(
+    "Telugu",
+    "Tamil",
+    "Hindi",
+    "Punjabi",
+    "English",
+    "Kannada",
+    "Malayalam",
+    "Bengali",
+    "Marathi",
+    "Spanish",
+    "Korean"
+)
 
 data class FollowedChannel(val url: String, val name: String, val thumbnail: String?)
 
@@ -64,6 +83,8 @@ class SettingsStore(context: Context) {
             lowPower = prefs.getBoolean("low_power", d.lowPower),
             reduceAnimations = prefs.getBoolean("reduce_animations", d.reduceAnimations),
             offlineSongs = prefs.getBoolean("offline_songs", d.offlineSongs),
+            saavnQuality = runCatching { SaavnQuality.valueOf(prefs.getString("saavn_quality", null).orEmpty()) }
+                .getOrDefault(d.saavnQuality),
             musicLanguages = prefs.getStringSet("music_languages", emptySet())?.toSet() ?: emptySet(),
             followedChannels = decodeChannels(prefs.getString("followed_channels", null))
         )
@@ -80,6 +101,7 @@ class SettingsStore(context: Context) {
             .putBoolean("low_power", s.lowPower)
             .putBoolean("reduce_animations", s.reduceAnimations)
             .putBoolean("offline_songs", s.offlineSongs)
+            .putString("saavn_quality", s.saavnQuality.name)
             .putStringSet("music_languages", s.musicLanguages)
             .putString("followed_channels", encodeChannels(s.followedChannels))
             .apply()
@@ -95,7 +117,13 @@ fun buildColorScheme(ctx: Context, settings: AppSettings, dark: Boolean): ColorS
         else -> lightColorScheme()
     }
     return if (dark && settings.theme == ThemeMode.AMOLED) {
-        base.copy(background = Color.Black, surface = Color.Black, surfaceContainer = Color.Black)
+        base.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceContainer = Color.Black,
+            surfaceContainerLow = Color(0xFF0A0A0A),
+            surfaceContainerHigh = Color(0xFF121212)
+        )
     } else {
         base
     }

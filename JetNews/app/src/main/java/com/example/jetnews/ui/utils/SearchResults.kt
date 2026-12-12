@@ -38,6 +38,7 @@ fun SearchResults(
     currentId: Long?,
     isPlaying: Boolean,
     favIds: Set<Long>,
+    downloads: Map<Long, DownloadState>,
     actions: SongActions,
     onPlay: (Song, List<Song>) -> Unit,
     onOpen: (OnlineItem) -> Unit,
@@ -109,7 +110,15 @@ fun SearchResults(
                     .map { it.copy(isFavorite = it.id in favIds) }
                 items(songs.size, key = { "o_${group.name}_${songs[it].id}" }) { i ->
                     val s = songs[i]
-                    SongRow(s, s.id == currentId, isPlaying, actions, { onPlay(s, songs) }, extraMenu(s))
+                    SongRow(
+                        song = s,
+                        current = s.id == currentId,
+                        isPlaying = isPlaying,
+                        actions = actions,
+                        onClick = { onPlay(s, songs) },
+                        downloadState = downloads[s.id],
+                        extraMenu = extraMenu(s)
+                    )
                 }
             } else {
                 items(shown.size, key = { "c_${group.name}_${shown[it].source}_${shown[it].key}" }) { i ->

@@ -1,13 +1,19 @@
 package com.example.jetnews.ui
 
 import android.Manifest
-import android.content.ComponentName
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
@@ -30,7 +36,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -46,6 +51,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -73,13 +79,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,26 +92,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
-import androidx.media3.common.PlaybackParameters
-import androidx.media3.common.Player
-import androidx.media3.session.MediaController
-import androidx.media3.session.SessionToken
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.util.UUID
-
-enum class AppScreen { MAIN, SETTINGS, EQUALIZER, QUEUE }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,8 +107,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val ctx = LocalContext.current
-            val settingsStore = remember { SettingsStore(ctx) }
-            var settings by remember { mutableStateOf(settingsStore.load()) }
+            val vm: PlayerViewModel = viewModel()
+            val settings = vm.settings
             val systemDark = isSystemInDarkTheme()
             val dark = when (settings.theme) {
                 ThemeMode.SYSTEM -> systemDark
@@ -126,10 +117,7 @@ class MainActivity : ComponentActivity() {
             }
             MaterialTheme(colorScheme = buildColorScheme(ctx, settings, dark)) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    MusicAppScreen(settings) {
-                        settings = it
-                        settingsStore.save(it)
-                    }
+                    MusicAppScreen(vm)
                 }
             }
         }
@@ -138,7 +126,7 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalPermissionsApi::class)
 @Composable
-fun MusicAppScreen(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit) {
+fun MusicAppScreen(vm: PlayerViewModel) {
     val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         Manifest.permission.READ_MEDIA_AUDIO
     } else {
@@ -150,73 +138,109 @@ fun MusicAppScreen(settings: AppSettings, onSettingsChange: (AppSettings) -> Uni
         if (!permState.status.isGranted) permState.launchPermissionRequest()
     }
 
+    LaunchedEffect(permState.status.isGranted) {
+        vm.onPermissionStatus(permState.status.isGranted)
+    }
+
     // Android 13+ hides the playback notification unless this is granted
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         val notifState = rememberPermissionState(Manifest.permission.POST_NOTIFICATIONS)
         LaunchedEffect(permState.status.isGranted) {
-            if (permState.status.isGranted && !notifState.status.isGranted) notifState.launchPermissionRequest()
+            if (!notifState.status.isGranted) notifState.launchPermissionRequest()
         }
     }
 
-    if (permState.status.isGranted) {
-        MusicContent(settings, onSettingsChange)
+    MusicContent(
+        vm = vm,
+        hasAudioPermission = permState.status.isGranted,
+        onRequestAudioPermission = { permState.launchPermissionRequest() }
+    )
+}
+
+@Composable
+private fun PermissionPromptCard(onGrant: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(Icons.Default.MusicNote, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(16.dp))
+        Text("Audio Permission Needed for Local Music", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Allow access to your audio files to browse local songs, albums, and artists. Online Discover and Search work without this permission.",
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = onGrant) { Text("Grant Permission") }
+    }
+}
+
+private fun shareSong(ctx: Context, song: Song) {
+    val intent = if (song.remote == null) {
+        Intent(Intent.ACTION_SEND).apply {
+            type = "audio/*"
+            putExtra(Intent.EXTRA_STREAM, song.uri)
+            putExtra(Intent.EXTRA_SUBJECT, song.title)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
     } else {
-        Column(
-            Modifier.fillMaxSize().padding(24.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Icon(Icons.Default.MusicNote, null, Modifier.size(72.dp), tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(16.dp))
-            Text("Audio Permission Required", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Allow access to your audio files so the player can find the music on this device.",
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(24.dp))
-            Button(onClick = { permState.launchPermissionRequest() }) { Text("Grant Permission") }
+        val link = if (song.remoteKey.startsWith("http")) "\n${song.remoteKey}" else ""
+        Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, "${song.title} — ${song.artist}$link")
         }
     }
+    ctx.startActivity(Intent.createChooser(intent, "Share \"${song.title}\""))
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit) {
+fun MusicContent(
+    vm: PlayerViewModel,
+    hasAudioPermission: Boolean,
+    onRequestAudioPermission: () -> Unit
+) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val store = remember { MusicStore(ctx) }
-    val repo = remember { MusicRepository(ctx) }
     val snackbar = remember { SnackbarHostState() }
+    val downloads by vm.downloads.collectAsState()
 
-    var controller by remember { mutableStateOf<MediaController?>(null) }
-    DisposableEffect(ctx) {
-        val token = SessionToken(ctx, ComponentName(ctx, MusicPlaybackService::class.java))
-        val future = MediaController.Builder(ctx, token).buildAsync()
-        future.addListener({ controller = future.get() }, ContextCompat.getMainExecutor(ctx))
-        onDispose { MediaController.releaseFuture(future) }
-    }
-
-    var allSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(settings.offlineSongs) {
-        if (settings.offlineSongs) {
-            loading = true
-            allSongs = withContext(Dispatchers.IO) { repo.getLocalSongs() }
-        } else {
-            allSongs = emptyList()
+    var pendingDeleteLegacy by remember { mutableStateOf<Song?>(null) }
+    val deleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            vm.emit("Deleted from device")
+            vm.refreshLocalSongs()
         }
-        loading = false
     }
 
-    var favorites by remember { mutableStateOf(store.loadFavorites()) }
-    var playlists by remember { mutableStateOf(store.loadPlaylists()) }
-    var onlineFavs by remember { mutableStateOf(store.loadOnlineFavorites()) }
-    var onlineHistory by remember { mutableStateOf(store.loadOnlineFavorites("online_history")) }
+    fun requestDeleteSong(song: Song) {
+        if (song.remote != null) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val pi = MediaStore.createDeleteRequest(ctx.contentResolver, listOf(song.uri))
+            deleteLauncher.launch(IntentSenderRequest.Builder(pi.intentSender).build())
+        } else {
+            pendingDeleteLegacy = song
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        vm.events.collect { msg -> snackbar.showSnackbar(msg) }
+    }
+
+    val settings = vm.settings
+    val allSongs = vm.allSongs
+    val favorites = vm.favorites
+    val onlineFavs = vm.onlineFavs
     val onlineFavIds = remember(onlineFavs) { onlineFavs.map { it.id }.toSet() }
-    var playCounts by remember { mutableStateOf(store.loadPlayCounts()) }
-    var recents by remember { mutableStateOf(store.loadRecents()) }
+    val onlineHistory = vm.onlineHistory
+    val onlineCatalog = vm.onlineCatalog
+    val playCounts = vm.playCounts
+    val recents = vm.recents
+    val playlists = vm.playlists
 
     val songs = remember(allSongs, favorites, settings.minDurationSec, settings.hiddenFolders) {
         allSongs
@@ -224,6 +248,13 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
             .map { it.copy(isFavorite = it.id in favorites) }
     }
     val songsById = remember(songs) { songs.associateBy { it.id } }
+    val onlineCatalogById = remember(onlineCatalog, onlineFavs, onlineHistory, vm.onlineSongs, onlineFavIds) {
+        (onlineCatalog + onlineHistory + onlineFavs + vm.onlineSongs.values)
+            .associateBy { it.id }
+            .mapValues { (_, s) -> s.copy(isFavorite = s.id in onlineFavIds) }
+    }
+    val allSongsById = remember(songsById, onlineCatalogById) { onlineCatalogById + songsById }
+
     val historyById = remember(onlineHistory) { onlineHistory.associateBy { it.id } }
     val onlineRecents = remember(recents, historyById) { recents.mapNotNull { historyById[it] } }
     val onlineMost = remember(playCounts, onlineHistory) {
@@ -233,93 +264,16 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
         allSongs.groupingBy { it.folder }.eachCount().toList().sortedBy { it.first.lowercase() }
     }
 
-    var screen by remember { mutableStateOf(AppScreen.MAIN) }
-    var tab by remember { mutableIntStateOf(0) }
-    var query by remember { mutableStateOf("") }
-    var searchOpen by remember { mutableStateOf(false) }
-    var onlineResults by remember { mutableStateOf<Map<OnlineSource, List<OnlineItem>>>(emptyMap()) }
-    var onlineLoading by remember { mutableStateOf(false) }
-    var onlineErrors by remember { mutableStateOf<List<String>>(emptyList()) }
-    var onlineSongs by remember { mutableStateOf<Map<Long, Song>>(emptyMap()) }
-    var browse by remember { mutableStateOf<OnlineItem?>(null) }
-    var browseTracks by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var browseLoading by remember { mutableStateOf(false) }
-    val online = remember { OnlineMusicRepository(ctx) }
-    var sort by remember { mutableStateOf(settings.defaultSort) }
     var sortMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
-    var songFilter by remember { mutableStateOf(SongFilter.ALL) }
-    LaunchedEffect(settings.defaultSort) { sort = settings.defaultSort }
-
-    var currentId by remember { mutableStateOf<Long?>(null) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var position by remember { mutableLongStateOf(0L) }
-    var shuffle by remember { mutableStateOf(false) }
-    var repeatMode by remember { mutableIntStateOf(Player.REPEAT_MODE_OFF) }
-    var speed by remember { mutableFloatStateOf(1f) }
-    var sleepEndAt by remember { mutableStateOf<Long?>(null) }
-    var queueVersion by remember { mutableIntStateOf(0) }
     var resumed by remember { mutableStateOf(true) }
 
-    var showFullPlayer by remember { mutableStateOf(false) }
-    var showNewPlaylist by remember { mutableStateOf(false) }
-    var songToAdd by remember { mutableStateOf<Song?>(null) }
-
+    val currentId = vm.currentId
+    val isPlaying = vm.isPlaying
     val currentSong = currentId?.let { id ->
-        songsById[id] ?: onlineSongs[id]?.let { it.copy(isFavorite = it.id in onlineFavIds) }
-    }
-
-    // Search YouTube, YouTube Music and JioSaavn as the user types (debounced)
-    LaunchedEffect(query, searchOpen) {
-        val q = query.trim()
-        if (!searchOpen || q.length < 2) {
-            onlineResults = emptyMap()
-            onlineErrors = emptyList()
-            onlineLoading = false
-            return@LaunchedEffect
-        }
-        delay(600)
-        onlineResults = emptyMap()
-        onlineErrors = emptyList()
-        onlineLoading = true
-        browse = null
-        kotlinx.coroutines.coroutineScope {
-            OnlineSource.entries.map { src ->
-                launch {
-                    try {
-                        val r = withContext(Dispatchers.IO) { online.search(src, q) }
-                        onlineResults = onlineResults + (src to r)
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        onlineErrors = onlineErrors + src.label
-                    }
-                }
-            }.forEach { it.join() }
-        }
-        onlineLoading = false
-    }
-
-    fun toast(msg: String) {
-        scope.launch { snackbar.showSnackbar(msg) }
-    }
-
-    fun saveState() {
-        val c = controller ?: return
-        if (c.mediaItemCount == 0) return
-        val ids = (0 until c.mediaItemCount).mapNotNull { c.getMediaItemAt(it).mediaId.toLongOrNull() }
-        store.saveQueue(ids, c.currentMediaItemIndex, c.currentPosition.coerceAtLeast(0L))
-    }
-
-    fun recordPlay(id: Long) {
-        playCounts = playCounts + (id to ((playCounts[id] ?: 0) + 1))
-        recents = (listOf(id) + recents.filter { it != id }).take(50)
-        store.savePlayCounts(playCounts)
-        store.saveRecents(recents)
-        onlineSongs[id]?.let { s ->
-            onlineHistory = (listOf(s.copy(uri = android.net.Uri.EMPTY)) + onlineHistory.filter { it.id != id }).take(200)
-            store.saveOnlineFavorites(onlineHistory, "online_history")
-        }
+        songsById[id]
+            ?: onlineCatalogById[id]
+            ?: vm.controller?.currentMediaItem?.toSongFallback(isFavorite = id in favorites || id in onlineFavIds)
     }
 
     // Track whether the app is on screen so we can stop updating the UI in the background
@@ -328,238 +282,67 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) resumed = true
             if (event == Lifecycle.Event.ON_PAUSE) resumed = false
-            if (event == Lifecycle.Event.ON_STOP) saveState()
+            if (event == Lifecycle.Event.ON_STOP) vm.savePlaybackState()
         }
         owner?.lifecycle?.addObserver(observer)
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
 
-    DisposableEffect(controller) {
-        val c = controller
-        if (c == null) {
-            onDispose { }
-        } else {
-            currentId = c.currentMediaItem?.mediaId?.toLongOrNull()
-            isPlaying = c.isPlaying
-            shuffle = c.shuffleModeEnabled
-            repeatMode = c.repeatMode
-            speed = c.playbackParameters.speed
-            val listener = object : Player.Listener {
-                override fun onIsPlayingChanged(playing: Boolean) {
-                    isPlaying = playing
-                    if (!playing) saveState()
-                }
-
-                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    val id = mediaItem?.mediaId?.toLongOrNull()
-                    currentId = id
-                    position = 0L
-                    if (id != null && reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) recordPlay(id)
-                    saveState()
-                }
-
-                override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
-                    queueVersion++
-                    saveState()
-                }
-
-                override fun onShuffleModeEnabledChanged(enabled: Boolean) {
-                    shuffle = enabled
-                }
-
-                override fun onRepeatModeChanged(mode: Int) {
-                    repeatMode = mode
-                }
-
-                override fun onPlaybackParametersChanged(params: PlaybackParameters) {
-                    speed = params.speed
-                }
-            }
-            c.addListener(listener)
-            onDispose { c.removeListener(listener) }
-        }
-    }
-
     // Poll only while audible and on screen; otherwise the CPU is free to sleep
-    LaunchedEffect(controller, isPlaying, resumed, showFullPlayer, settings.lowPower) {
-        controller?.let { position = it.currentPosition.coerceAtLeast(0L) }
+    LaunchedEffect(vm.controller, isPlaying, resumed, vm.showFullPlayer, settings.lowPower) {
+        vm.syncPositionOnce()
         val interval = when {
-            settings.lowPower -> if (showFullPlayer) 1000L else 2000L
-            showFullPlayer -> 250L
+            settings.lowPower -> if (vm.showFullPlayer) 1000L else 2000L
+            vm.showFullPlayer -> 250L
             else -> 1000L
         }
         while (isPlaying && resumed) {
             delay(interval)
-            controller?.let { position = it.currentPosition.coerceAtLeast(0L) }
+            vm.syncPositionOnce()
         }
     }
 
-    LaunchedEffect(sleepEndAt) {
-        val end = sleepEndAt ?: return@LaunchedEffect
-        delay((end - System.currentTimeMillis()).coerceAtLeast(0L))
-        controller?.pause()
-        sleepEndAt = null
-        snackbar.showSnackbar("Sleep timer finished")
+    val actions = remember(vm) {
+        SongActions(
+            onFavorite = { vm.toggleFav(it) },
+            onPlayNext = { vm.playNext(it) },
+            onAddToQueue = { vm.addToQueue(it) },
+            onAddToPlaylist = { vm.songToAdd = it },
+            onShare = { shareSong(ctx, it) },
+            onGoToAlbum = { album ->
+                vm.setSearchOpenState(false)
+                vm.tab = 2
+                vm.pendingGroupSelection = 2 to album
+            },
+            onGoToArtist = { artist ->
+                vm.setSearchOpenState(false)
+                vm.tab = 3
+                vm.pendingGroupSelection = 3 to artist
+            },
+            onDeleteLocal = { requestDeleteSong(it) }
+        )
     }
 
-    val playGeneration = remember { java.util.concurrent.atomic.AtomicInteger() }
-
-    fun play(song: Song, queue: List<Song>) {
-        val ctrl = controller ?: return
-        val generation = playGeneration.incrementAndGet()
-        if (song.remote != null || queue.any { it.remote != null }) {
-            val start = queue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-            val ordered = if (queue.isEmpty()) listOf(song) else queue.drop(start) + queue.take(start)
-            onlineSongs = onlineSongs + ordered.filter { it.remote != null }.associateBy { it.id }
-            currentId = song.id
-            scope.launch {
-                // Resolve stream URLs lazily: start the first track, then append the rest in order
-                suspend fun resolved(s: Song): androidx.media3.common.MediaItem? {
-                    if (s.remote == null) return s.toMediaItem()
-                    val url = try {
-                        withContext(Dispatchers.IO) { online.resolve(s) }
-                    } catch (e: Exception) {
-                        null
+    val downloadMenu: (Song) -> (@Composable (dismiss: () -> Unit) -> Unit) = { song ->
+        { dismiss ->
+            if (song.remote != null) {
+                DropdownMenuItem(
+                    text = { Text("Download") },
+                    onClick = {
+                        dismiss()
+                        vm.downloadSong(song)
                     }
-                    return url?.let { s.copy(uri = android.net.Uri.parse(it)).toMediaItem() }
-                }
-                val first = resolved(ordered.first())
-                if (first == null) {
-                    toast("Couldn't load \"${song.title}\"")
-                    return@launch
-                }
-                if (generation != playGeneration.get()) return@launch
-                ctrl.setMediaItems(listOf(first), 0, 0L)
-                ctrl.prepare()
-                ctrl.play()
-                recordPlay(song.id)
-                for (next in ordered.drop(1)) {
-                    val item = resolved(next) ?: continue
-                    if (generation != playGeneration.get()) return@launch
-                    ctrl.addMediaItem(item)
-                }
+                )
             }
-            return
-        }
-        val localQueue = queue.filter { it.remote == null }
-        val startIndex = localQueue.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-        ctrl.setMediaItems(localQueue.map { it.toMediaItem() }, startIndex, 0L)
-        ctrl.prepare()
-        ctrl.play()
-        currentId = song.id
-        recordPlay(song.id)
-    }
-
-    fun enqueueOnline(song: Song, next: Boolean) {
-        val ctrl = controller ?: return
-        scope.launch {
-            val url = try {
-                withContext(Dispatchers.IO) { online.resolve(song) }
-            } catch (e: Exception) {
-                null
-            }
-            if (url == null) {
-                toast("Couldn't load \"${song.title}\"")
-                return@launch
-            }
-            onlineSongs = onlineSongs + (song.id to song)
-            val item = song.copy(uri = android.net.Uri.parse(url)).toMediaItem()
-            if (next) ctrl.addMediaItem(ctrl.currentMediaItemIndex + 1, item) else ctrl.addMediaItem(item)
-            toast(if (next) "Playing next: ${song.title}" else "Added to queue: ${song.title}")
         }
     }
 
-    fun openOnline(item: OnlineItem) {
-        browse = item
-        browseTracks = emptyList()
-        browseLoading = true
-        scope.launch {
-            try {
-                browseTracks = withContext(Dispatchers.IO) { online.browse(item) }
-                    .map { it.toSong() }.distinctBy { it.id }
-            } catch (e: Exception) {
-                toast("Couldn't open \"${item.title}\"")
-            }
-            browseLoading = false
-        }
-    }
-
-    fun shuffleAll(list: List<Song>) {
-        if (list.isEmpty()) return
-        val queue = list.shuffled()
-        play(queue.first(), queue)
-    }
-
-    fun togglePlay() {
-        controller?.let { if (it.isPlaying) it.pause() else it.play() }
-    }
-
-    fun skipNext() {
-        controller?.takeIf { it.hasNextMediaItem() }?.seekToNextMediaItem()
-    }
-
-    fun skipPrev() {
-        controller?.let {
-            if (it.currentPosition > 3000 || !it.hasPreviousMediaItem()) it.seekTo(0L) else it.seekToPreviousMediaItem()
-        }
-    }
-
-    fun playNext(song: Song) {
-        val ctrl = controller ?: return
-        if (ctrl.mediaItemCount == 0) {
-            play(song, listOf(song))
-        } else if (song.remote != null) {
-            enqueueOnline(song, true)
-        } else {
-            ctrl.addMediaItem(ctrl.currentMediaItemIndex + 1, song.toMediaItem())
-            toast("Playing next: ${song.title}")
-        }
-    }
-
-    fun addToQueue(song: Song) {
-        val ctrl = controller ?: return
-        if (ctrl.mediaItemCount == 0) {
-            play(song, listOf(song))
-        } else if (song.remote != null) {
-            enqueueOnline(song, false)
-        } else {
-            ctrl.addMediaItem(song.toMediaItem())
-            toast("Added to queue: ${song.title}")
-        }
-    }
-
-    fun toggleFav(song: Song) {
-        if (song.remote != null) {
-            onlineFavs = if (song.id in onlineFavIds) {
-                onlineFavs.filterNot { it.id == song.id }
-            } else {
-                onlineFavs + song.copy(isFavorite = true, uri = android.net.Uri.EMPTY)
-            }
-            store.saveOnlineFavorites(onlineFavs)
-            return
-        }
-        favorites = if (song.id in favorites) favorites - song.id else favorites + song.id
-        store.saveFavorites(favorites)
-    }
-
-    fun updatePlaylists(list: List<Playlist>) {
-        playlists = list
-        store.savePlaylists(list)
-    }
-
-    val actions = SongActions(
-        onFavorite = { toggleFav(it) },
-        onPlayNext = { playNext(it) },
-        onAddToQueue = { addToQueue(it) },
-        onAddToPlaylist = { songToAdd = it }
-    )
-
-    val library = remember(songs, query, sort) {
-        val q = query.trim()
+    val library = remember(songs, vm.query, vm.sort) {
+        val q = vm.query.trim()
         val filtered = if (q.isEmpty()) songs else songs.filter {
             it.title.contains(q, true) || it.artist.contains(q, true) || it.album.contains(q, true)
         }
-        when (sort) {
+        when (vm.sort) {
             SortOrder.TITLE -> filtered.sortedBy { it.title.lowercase() }
             SortOrder.ARTIST -> filtered.sortedBy { it.artist.lowercase() }
             SortOrder.DURATION -> filtered.sortedByDescending { it.duration }
@@ -567,10 +350,10 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
         }
     }
 
-    val songsTabList = remember(library, songFilter, recents, playCounts, songsById, query) {
-        val q = query.trim()
+    val songsTabList = remember(library, vm.songFilter, recents, playCounts, songsById, vm.query) {
+        val q = vm.query.trim()
         fun matches(s: Song) = q.isEmpty() || s.title.contains(q, true) || s.artist.contains(q, true) || s.album.contains(q, true)
-        when (songFilter) {
+        when (vm.songFilter) {
             SongFilter.ALL -> library
             SongFilter.RECENT -> recents.mapNotNull { songsById[it] }.filter(::matches)
             SongFilter.MOST -> songs.filter { (playCounts[it.id] ?: 0) > 0 && matches(it) }
@@ -578,26 +361,25 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
         }
     }
 
-    BackHandler(enabled = screen != AppScreen.MAIN) { screen = AppScreen.MAIN }
-    BackHandler(enabled = screen == AppScreen.MAIN && searchOpen && browse != null) { browse = null }
-    BackHandler(enabled = screen == AppScreen.MAIN && searchOpen && browse == null) {
-        searchOpen = false
-        query = ""
+    BackHandler(enabled = vm.screen != AppScreen.MAIN) { vm.screen = AppScreen.MAIN }
+    BackHandler(enabled = vm.screen == AppScreen.MAIN && vm.searchOpen && vm.browse != null) { vm.browse = null }
+    BackHandler(enabled = vm.screen == AppScreen.MAIN && vm.searchOpen && vm.browse == null) {
+        vm.setSearchOpenState(false)
     }
 
-    when (screen) {
+    when (vm.screen) {
         AppScreen.SETTINGS -> SettingsScreen(
             settings = settings,
             folders = folders,
-            onChange = onSettingsChange,
-            onBack = { screen = AppScreen.MAIN }
+            onChange = { vm.updateSettings(it) },
+            onBack = { vm.screen = AppScreen.MAIN }
         )
 
-        AppScreen.EQUALIZER -> EqualizerScreen(onBack = { screen = AppScreen.MAIN })
+        AppScreen.EQUALIZER -> EqualizerScreen(onBack = { vm.screen = AppScreen.MAIN })
 
         AppScreen.QUEUE -> {
-            val items = remember(queueVersion, controller) {
-                controller?.let { c ->
+            val items = remember(vm.queueVersion, vm.controller) {
+                vm.controller?.let { c ->
                     (0 until c.mediaItemCount).map { i ->
                         val m = c.getMediaItemAt(i)
                         QueueItem(
@@ -609,20 +391,22 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                     }
                 } ?: emptyList()
             }
-            val index = remember(currentId, queueVersion, controller) { controller?.currentMediaItemIndex ?: -1 }
+            val index = remember(currentId, vm.queueVersion, vm.controller) {
+                vm.controller?.currentMediaItemIndex ?: -1
+            }
             QueueScreen(
                 items = items,
                 currentIndex = index,
                 onPlayAt = { i ->
-                    controller?.let {
+                    vm.controller?.let {
                         it.seekTo(i, 0L)
                         it.play()
                     }
                 },
-                onRemove = { controller?.removeMediaItem(it) },
-                onMove = { from, to -> controller?.moveMediaItem(from, to) },
-                onClear = { controller?.clearMediaItems() },
-                onBack = { screen = AppScreen.MAIN }
+                onRemove = { vm.controller?.removeMediaItem(it) },
+                onMove = { from, to -> vm.controller?.moveMediaItem(from, to) },
+                onClear = { vm.clearQueue() },
+                onBack = { vm.screen = AppScreen.MAIN }
             )
         }
 
@@ -631,10 +415,10 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
             topBar = {
                 TopAppBar(
                     title = {
-                        if (searchOpen) {
+                        if (vm.searchOpen) {
                             TextField(
-                                value = query,
-                                onValueChange = { query = it },
+                                value = vm.query,
+                                onValueChange = { vm.updateSearchQuery(it) },
                                 placeholder = { Text("Search YouTube, YouTube Music, JioSaavn & device") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -658,11 +442,8 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                         }
                     },
                     actions = {
-                        IconButton(onClick = {
-                            if (searchOpen) query = ""
-                            searchOpen = !searchOpen
-                        }) {
-                            Icon(if (searchOpen) Icons.Default.Close else Icons.Default.Search, "Search")
+                        IconButton(onClick = { vm.setSearchOpenState(!vm.searchOpen) }) {
+                            Icon(if (vm.searchOpen) Icons.Default.Close else Icons.Default.Search, "Search")
                         }
                         Box {
                             IconButton(onClick = { sortMenu = true }) {
@@ -672,17 +453,17 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                                 SortOrder.entries.forEach { order ->
                                     DropdownMenuItem(
                                         text = { Text(order.label) },
-                                        leadingIcon = { if (order == sort) Icon(Icons.Default.Check, null) },
+                                        leadingIcon = { if (order == vm.sort) Icon(Icons.Default.Check, null) },
                                         onClick = {
-                                            sort = order
+                                            vm.sort = order
                                             sortMenu = false
                                         }
                                     )
                                 }
                             }
                         }
-                        if (tab == 5) {
-                            IconButton(onClick = { showNewPlaylist = true }) {
+                        if (vm.tab == 5) {
+                            IconButton(onClick = { vm.showNewPlaylist = true }) {
                                 Icon(Icons.Default.Add, "New Playlist")
                             }
                         }
@@ -692,17 +473,28 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                                 DropdownMenuItem(
                                     text = { Text("Equalizer") },
                                     leadingIcon = { Icon(Icons.Default.Equalizer, null) },
-                                    onClick = { moreMenu = false; screen = AppScreen.EQUALIZER }
+                                    onClick = { moreMenu = false; vm.screen = AppScreen.EQUALIZER }
                                 )
                                 DropdownMenuItem(
                                     text = { Text("Queue") },
                                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
-                                    onClick = { moreMenu = false; screen = AppScreen.QUEUE }
+                                    onClick = { moreMenu = false; vm.screen = AppScreen.QUEUE }
                                 )
+                                if (hasAudioPermission && settings.offlineSongs) {
+                                    DropdownMenuItem(
+                                        text = { Text("Rescan library") },
+                                        leadingIcon = { Icon(Icons.Default.Refresh, null) },
+                                        onClick = {
+                                            moreMenu = false
+                                            vm.refreshLocalSongs()
+                                            vm.emit("Scanning local music…")
+                                        }
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text("Settings") },
                                     leadingIcon = { Icon(Icons.Default.Settings, null) },
-                                    onClick = { moreMenu = false; screen = AppScreen.SETTINGS }
+                                    onClick = { moreMenu = false; vm.screen = AppScreen.SETTINGS }
                                 )
                             }
                         }
@@ -720,11 +512,11 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                             MiniPlayer(
                                 song = s,
                                 isPlaying = isPlaying,
-                                progress = (position.toFloat() / s.duration.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f),
-                                onOpen = { showFullPlayer = true },
-                                onToggle = { togglePlay() },
-                                onNext = { skipNext() },
-                                onPrev = { skipPrev() }
+                                progress = (vm.position.toFloat() / s.duration.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f),
+                                onOpen = { vm.showFullPlayer = true },
+                                onToggle = { vm.togglePlay() },
+                                onNext = { vm.skipNext() },
+                                onPrev = { vm.skipPrev() }
                             )
                         }
                     }
@@ -740,8 +532,8 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                         )
                         labels.forEachIndexed { i, label ->
                             NavigationBarItem(
-                                selected = tab == i,
-                                onClick = { tab = i },
+                                selected = vm.tab == i,
+                                onClick = { vm.tab = i },
                                 icon = { Icon(icons[i], label) },
                                 label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
                             )
@@ -751,34 +543,12 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
             }
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
-                if (searchOpen && query.isNotBlank()) {
-                    val extra: (Song) -> (@Composable (dismiss: () -> Unit) -> Unit) = { song ->
-                        { dismiss ->
-                            if (song.remote != null) {
-                                DropdownMenuItem(
-                                    text = { Text("Download") },
-                                    onClick = {
-                                        dismiss()
-                                        toast("Downloading \"${song.title}\"…")
-                                        scope.launch {
-                                            val ok = try {
-                                                withContext(Dispatchers.IO) { online.download(song) }
-                                            } catch (e: Exception) {
-                                                false
-                                            }
-                                            toast(if (ok) "Saved to Music/OfflineMusic" else "Download failed")
-                                            if (ok) allSongs = withContext(Dispatchers.IO) { repo.getLocalSongs() }
-                                        }
-                                    }
-                                )
-                            }
-                        }
-                    }
-                    val opened = browse
+                if (vm.searchOpen && vm.query.isNotBlank()) {
+                    val opened = vm.browse
                     if (opened != null) {
                         Column(Modifier.fillMaxSize()) {
                             Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { browse = null }) {
+                                IconButton(onClick = { vm.browse = null }) {
                                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                                 }
                                 Text(
@@ -796,203 +566,223 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                                             settings.followedChannels +
                                                 FollowedChannel(opened.key, opened.title, opened.thumbnail)
                                         }
-                                        onSettingsChange(settings.copy(followedChannels = list))
-                                        toast(if (following) "Unfollowed ${opened.title}" else "Following ${opened.title}")
+                                        vm.updateSettings(settings.copy(followedChannels = list))
+                                        vm.emit(if (following) "Unfollowed ${opened.title}" else "Following ${opened.title}")
                                     }) { Text(if (following) "Following" else "Follow") }
                                 }
                             }
                             Box(Modifier.weight(1f)) {
                                 SongList(
-                                    songs = browseTracks.map { it.copy(isFavorite = it.id in onlineFavIds) },
+                                    songs = vm.browseTracks.map { it.copy(isFavorite = it.id in onlineFavIds) },
                                     currentId = currentId,
                                     isPlaying = isPlaying,
                                     actions = actions,
-                                    onPlay = { play(it, browseTracks) },
-                                    onShuffle = { shuffleAll(browseTracks) },
-                                    emptyText = if (browseLoading) "Loading…" else "Nothing found",
-                                    extraMenu = extra
+                                    downloads = downloads,
+                                    onPlay = { vm.play(it, vm.browseTracks) },
+                                    onShuffle = { vm.shuffleAll(vm.browseTracks) },
+                                    emptyText = if (vm.browseLoading) "Loading…" else "Nothing found",
+                                    extraMenu = downloadMenu
                                 )
                             }
                         }
                     } else {
                         SearchResults(
-                            online = onlineResults,
+                            online = vm.onlineResults,
                             local = library,
-                            loading = onlineLoading,
-                            errors = onlineErrors,
+                            loading = vm.onlineLoading,
+                            errors = vm.onlineErrors,
                             currentId = currentId,
                             isPlaying = isPlaying,
                             favIds = onlineFavIds,
+                            downloads = downloads,
                             actions = actions,
-                            onPlay = ::play,
-                            onOpen = ::openOnline,
-                            extraMenu = extra
+                            onPlay = vm::play,
+                            onOpen = vm::openOnline,
+                            extraMenu = downloadMenu
                         )
                     }
-                } else if (loading && tab != 0) {
-                    Text("Scanning your music…", Modifier.align(Alignment.Center))
                 } else {
                     val tabContent: @Composable (Int) -> Unit = { t ->
                         when (t) {
-                            1 -> SongList(
-                                songs = songsTabList,
+                            0 -> DiscoverTab(
+                                settings = settings,
+                                discoverCache = vm.discoverCache,
+                                loadingKey = vm.discoverLoadingKey,
+                                errorKey = vm.discoverErrorKey,
+                                favIds = onlineFavIds,
                                 currentId = currentId,
                                 isPlaying = isPlaying,
                                 actions = actions,
-                                onPlay = { play(it, songsTabList) },
-                                onShuffle = { shuffleAll(songsTabList) },
-                                emptyText = when {
-                                    query.isNotBlank() -> "No results for \"$query\""
-                                    songFilter != SongFilter.ALL -> "Nothing played yet"
-                                    else -> "No songs found"
-                                },
-                                header = {
-                                    Row(
-                                        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        SongFilter.entries.forEach { f ->
-                                            FilterChip(
-                                                selected = songFilter == f,
-                                                onClick = { songFilter = f },
-                                                label = { Text(f.label) }
-                                            )
+                                downloads = downloads,
+                                onLoad = { mode, lang, force -> vm.loadDiscover(mode, lang, force) },
+                                onPlay = vm::play,
+                                recentSongs = onlineRecents,
+                                mostPlayedSongs = onlineMost,
+                                onShuffle = vm::shuffleAll,
+                                onOpenSettings = { vm.screen = AppScreen.SETTINGS },
+                                extraMenu = downloadMenu
+                            )
+
+                            1 -> if (!hasAudioPermission && settings.offlineSongs) {
+                                PermissionPromptCard(onRequestAudioPermission)
+                            } else if (vm.loadingLocal && songs.isEmpty()) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text("Scanning your music…")
+                                }
+                            } else {
+                                SongList(
+                                    songs = songsTabList,
+                                    currentId = currentId,
+                                    isPlaying = isPlaying,
+                                    actions = actions,
+                                    downloads = downloads,
+                                    isRefreshing = vm.loadingLocal,
+                                    onRefresh = if (hasAudioPermission && settings.offlineSongs) {
+                                        { vm.refreshLocalSongs() }
+                                    } else {
+                                        null
+                                    },
+                                    onPlay = { vm.play(it, songsTabList) },
+                                    onShuffle = { vm.shuffleAll(songsTabList) },
+                                    emptyText = when {
+                                        vm.query.isNotBlank() -> "No results for \"${vm.query}\""
+                                        vm.songFilter != SongFilter.ALL -> "Nothing played yet"
+                                        else -> "No songs found"
+                                    },
+                                    header = {
+                                        Row(
+                                            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            SongFilter.entries.forEach { f ->
+                                                FilterChip(
+                                                    selected = vm.songFilter == f,
+                                                    onClick = { vm.songFilter = f },
+                                                    label = { Text(f.label) }
+                                                )
+                                            }
                                         }
                                     }
-                                }
-                            )
+                                )
+                            }
 
-                            2 -> GroupGrid(
-                                songs = library,
-                                keyOf = { it.album },
-                                round = false,
-                                currentId = currentId,
-                                isPlaying = isPlaying,
-                                actions = actions,
-                                onPlay = ::play,
-                                onShuffle = ::shuffleAll
-                            )
+                            2 -> if (!hasAudioPermission && settings.offlineSongs) {
+                                PermissionPromptCard(onRequestAudioPermission)
+                            } else {
+                                GroupGrid(
+                                    songs = library,
+                                    keyOf = { it.album },
+                                    round = false,
+                                    currentId = currentId,
+                                    isPlaying = isPlaying,
+                                    actions = actions,
+                                    onPlay = vm::play,
+                                    onShuffle = vm::shuffleAll,
+                                    externalSelected = vm.pendingGroupSelection?.takeIf { it.first == 2 }?.second,
+                                    onExternalConsumed = { vm.pendingGroupSelection = null }
+                                )
+                            }
 
-                            3 -> GroupGrid(
-                                songs = library,
-                                keyOf = { it.artist },
-                                round = true,
-                                currentId = currentId,
-                                isPlaying = isPlaying,
-                                actions = actions,
-                                onPlay = ::play,
-                                onShuffle = ::shuffleAll
-                            )
+                            3 -> if (!hasAudioPermission && settings.offlineSongs) {
+                                PermissionPromptCard(onRequestAudioPermission)
+                            } else {
+                                GroupGrid(
+                                    songs = library,
+                                    keyOf = { it.artist },
+                                    round = true,
+                                    currentId = currentId,
+                                    isPlaying = isPlaying,
+                                    actions = actions,
+                                    onPlay = vm::play,
+                                    onShuffle = vm::shuffleAll,
+                                    externalSelected = vm.pendingGroupSelection?.takeIf { it.first == 3 }?.second,
+                                    onExternalConsumed = { vm.pendingGroupSelection = null }
+                                )
+                            }
 
                             4 -> {
-                                val q = query.trim()
-                                val favs = library.filter { it.isFavorite } + onlineFavs.filter {
-                                    q.isEmpty() || it.title.contains(q, true) || it.artist.contains(q, true)
-                                }
+                                val favs = library.filter { it.isFavorite } + onlineFavs
                                 SongList(
                                     songs = favs,
                                     currentId = currentId,
                                     isPlaying = isPlaying,
                                     actions = actions,
-                                    onPlay = { play(it, favs) },
-                                    onShuffle = { shuffleAll(favs) },
-                                    emptyText = "Tap the heart on a song to add favorites"
+                                    downloads = downloads,
+                                    onPlay = { vm.play(it, favs) },
+                                    onShuffle = { vm.shuffleAll(favs) },
+                                    emptyText = "Tap the heart on a song to add favorites",
+                                    extraMenu = downloadMenu
                                 )
                             }
 
-                            0 -> DiscoverTab(
-                                settings = settings,
-                                online = online,
-                                favIds = onlineFavIds,
-                                currentId = currentId,
-                                isPlaying = isPlaying,
-                                actions = actions,
-                                onPlay = ::play,
-                                recentSongs = onlineRecents,
-                                mostPlayedSongs = onlineMost,
-                                onShuffle = ::shuffleAll,
-                                onOpenSettings = { screen = AppScreen.SETTINGS }
-                            )
-
                             else -> PlaylistList(
                                 playlists = playlists,
-                                songsById = songsById,
+                                songsById = allSongsById,
                                 currentId = currentId,
                                 isPlaying = isPlaying,
                                 actions = actions,
-                                onPlay = ::play,
-                                onShuffle = ::shuffleAll,
-                                onCreate = { showNewPlaylist = true },
-                                onDelete = { id -> updatePlaylists(playlists.filterNot { it.id == id }) },
-                                onRemoveSong = { pid, song ->
-                                    updatePlaylists(playlists.map {
-                                        if (it.id == pid) it.copy(songIds = it.songIds - song.id) else it
-                                    })
-                                }
+                                downloads = downloads,
+                                onPlay = vm::play,
+                                onShuffle = vm::shuffleAll,
+                                onCreate = { vm.showNewPlaylist = true },
+                                onRename = vm::renamePlaylist,
+                                onDelete = vm::deletePlaylist,
+                                onRemoveSong = { pid, song -> vm.removeSongFromPlaylist(pid, song.id) },
+                                extraMenu = downloadMenu
                             )
                         }
                     }
                     if (settings.reduceAnimations || settings.lowPower) {
-                        tabContent(tab)
+                        tabContent(vm.tab)
                     } else {
-                        Crossfade(targetState = tab, label = "Tab") { t -> tabContent(t) }
+                        Crossfade(targetState = vm.tab, label = "Tab") { t -> tabContent(t) }
                     }
                 }
             }
         }
     }
 
-    if (showFullPlayer && currentSong != null) {
+    if (vm.showFullPlayer && currentSong != null) {
         NowPlayingSheet(
             song = currentSong,
             settings = settings,
             isPlaying = isPlaying,
-            position = position,
-            shuffle = shuffle,
-            repeatMode = repeatMode,
-            speed = speed,
-            sleepActive = sleepEndAt != null,
-            onDismiss = { showFullPlayer = false },
-            onToggle = { togglePlay() },
-            onNext = { skipNext() },
-            onPrev = { skipPrev() },
-            onSeek = { newPos ->
-                position = newPos
-                controller?.seekTo(newPos)
-            },
-            onFavorite = { toggleFav(currentSong) },
-            onShuffle = { controller?.shuffleModeEnabled = !shuffle },
-            onRepeat = {
-                controller?.repeatMode = when (repeatMode) {
-                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                    else -> Player.REPEAT_MODE_OFF
-                }
-            },
-            onSpeed = {
-                val steps = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
-                val next = steps.firstOrNull { it > speed + 0.01f } ?: steps.first()
-                controller?.setPlaybackSpeed(next)
-            },
-            onSleep = { minutes ->
-                sleepEndAt = if (minutes == 0) null else System.currentTimeMillis() + minutes * 60_000L
-                toast(if (minutes == 0) "Sleep timer off" else "Music will stop in $minutes min")
-            },
+            position = vm.position,
+            shuffle = vm.shuffle,
+            repeatMode = vm.repeatMode,
+            speed = vm.speed,
+            sleepEndAt = vm.sleepEndAt,
+            sleepAfterTrack = vm.sleepAfterTrack,
+            lyricsState = vm.lyricsStates[currentSong.id] ?: LyricsUiState.Idle,
+            downloadState = downloads[currentSong.id],
+            onRequestLyrics = { vm.loadLyrics(currentSong) },
+            onDismiss = { vm.showFullPlayer = false },
+            onToggle = { vm.togglePlay() },
+            onNext = { vm.skipNext() },
+            onPrev = { vm.skipPrev() },
+            onSeek = { vm.seekTo(it) },
+            onFavorite = { vm.toggleFav(currentSong) },
+            onShuffle = { vm.toggleShuffle() },
+            onRepeat = { vm.cycleRepeatMode() },
+            onSpeed = { vm.cycleSpeed() },
+            onSleep = { minutes, endOfTrack -> vm.setSleepTimer(minutes, endOfTrack) },
+            onDownload = { vm.downloadSong(currentSong) },
+            onShare = { shareSong(ctx, currentSong) },
             onQueue = {
-                showFullPlayer = false
-                screen = AppScreen.QUEUE
+                vm.showFullPlayer = false
+                vm.screen = AppScreen.QUEUE
             },
             onEqualizer = {
-                showFullPlayer = false
-                screen = AppScreen.EQUALIZER
+                vm.showFullPlayer = false
+                vm.screen = AppScreen.EQUALIZER
             }
         )
     }
 
-    if (showNewPlaylist) {
+    if (vm.showNewPlaylist) {
         var name by remember { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { showNewPlaylist = false },
+            onDismissRequest = { vm.showNewPlaylist = false },
             title = { Text("New Playlist") },
             text = {
                 OutlinedTextField(
@@ -1005,18 +795,18 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
             confirmButton = {
                 TextButton(onClick = {
                     if (name.isNotBlank()) {
-                        updatePlaylists(playlists + Playlist(UUID.randomUUID().toString(), name.trim(), emptyList()))
-                        showNewPlaylist = false
+                        vm.createPlaylist(name)
+                        vm.showNewPlaylist = false
                     }
                 }) { Text("Create") }
             },
-            dismissButton = { TextButton(onClick = { showNewPlaylist = false }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { vm.showNewPlaylist = false }) { Text("Cancel") } }
         )
     }
 
-    songToAdd?.let { song ->
+    vm.songToAdd?.let { song ->
         AlertDialog(
-            onDismissRequest = { songToAdd = null },
+            onDismissRequest = { vm.songToAdd = null },
             title = { Text("Add to Playlist") },
             text = {
                 if (playlists.isEmpty()) {
@@ -1024,26 +814,41 @@ fun MusicContent(settings: AppSettings, onSettingsChange: (AppSettings) -> Unit)
                 } else {
                     LazyColumn {
                         items(playlists) { pl ->
+                            val count = pl.songIds.count { it in allSongsById }
                             ListItem(
                                 modifier = Modifier.clickable {
-                                    if (song.id in pl.songIds) {
-                                        toast("Already in ${pl.name}")
-                                    } else {
-                                        updatePlaylists(playlists.map {
-                                            if (it.id == pl.id) it.copy(songIds = it.songIds + song.id) else it
-                                        })
-                                        toast("Added to ${pl.name}")
-                                    }
-                                    songToAdd = null
+                                    vm.addSongToPlaylist(pl.id, song)
+                                    vm.songToAdd = null
                                 },
                                 headlineContent = { Text(pl.name) },
-                                supportingContent = { Text("${pl.songIds.size} tracks") }
+                                supportingContent = { Text("$count tracks") }
                             )
                         }
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { songToAdd = null }) { Text("Close") } }
+            confirmButton = { TextButton(onClick = { vm.songToAdd = null }) { Text("Close") } }
+        )
+    }
+
+    pendingDeleteLegacy?.let { song ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteLegacy = null },
+            title = { Text("Delete song?") },
+            text = { Text("Remove \"${song.title}\" from your device?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val deleted = runCatching { ctx.contentResolver.delete(song.uri, null, null) > 0 }.getOrDefault(false)
+                    pendingDeleteLegacy = null
+                    if (deleted) {
+                        vm.emit("Deleted from device")
+                        vm.refreshLocalSongs()
+                    } else {
+                        vm.emit("Couldn't delete file")
+                    }
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { pendingDeleteLegacy = null }) { Text("Cancel") } }
         )
     }
 }

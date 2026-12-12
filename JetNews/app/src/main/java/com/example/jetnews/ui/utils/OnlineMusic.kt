@@ -3,12 +3,14 @@ package com.example.jetnews.ui
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
@@ -28,6 +30,8 @@ import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 enum class OnlineSource(val label: String) {
@@ -54,6 +58,18 @@ data class OnlineItem(
     val isTrack get() = kind == OnlineKind.SONG || kind == OnlineKind.VIDEO
 }
 
+data class ResolvedStream(
+    val url: String,
+    val extension: String = "m4a",
+    val mimeType: String = "audio/mp4"
+)
+
+sealed interface DownloadOutcome {
+    data class Saved(val message: String) : DownloadOutcome
+    data class AlreadyExists(val message: String) : DownloadOutcome
+    data class Failed(val reason: String) : DownloadOutcome
+}
+
 fun OnlineItem.toSong(): Song = Song(
     id = onlineSongId(source, key),
     title = title,
@@ -73,9 +89,20 @@ fun OnlineItem.toSong(): Song = Song(
 fun onlineSongId(source: OnlineSource, key: String): Long =
     -((("${source.name}:$key").hashCode().toLong() and 0x7fffffffL) + 1L)
 
+fun unescapeHtml(input: String): String =
+    input.replace("&quot;", "\"")
+        .replace("&amp;", "&")
+        .replace("&#039;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+
+fun applySaavnQuality(url: String, quality: SaavnQuality): String =
+    url.replace(Regex("_(96|160|320)\\.mp4"), quality.suffix)
+
 const val DOWNLOAD_ART_KEY = "download_art"
+const val ONLINE_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
 private const val SAAVN_API = "https://www.jiosaavn.com/api.php"
-private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+private const val STREAM_CACHE_TTL_MS = 30 * 60 * 1000L
 
 private val http: OkHttpClient by lazy {
     OkHttpClient.Builder()
@@ -89,7 +116,7 @@ private class OkHttpDownloader : Downloader() {
         val method = request.httpMethod()
         val data = request.dataToSend()
         val builder = okhttp3.Request.Builder().url(request.url())
-        builder.header("User-Agent", UA)
+        builder.header("User-Agent", ONLINE_USER_AGENT)
         request.headers().forEach { (name, values) ->
             builder.removeHeader(name)
             values.forEach { builder.addHeader(name, it) }
@@ -120,6 +147,15 @@ private object NewPipeInit {
 }
 
 class OnlineMusicRepository(private val context: Context) {
+    private data class CachedStream(val stream: ResolvedStream, val cachedAtMs: Long)
+
+    private val streamCache = ConcurrentHashMap<String, CachedStream>()
+
+    fun evictStreamCache(source: String?, key: String?) {
+        if (source != null && key != null) {
+            streamCache.remove("$source:$key")
+        }
+    }
 
     /** Blocking; call from a background dispatcher. */
     fun search(source: OnlineSource, query: String): List<OnlineItem> = when (source) {
@@ -207,58 +243,201 @@ class OnlineMusicRepository(private val context: Context) {
         return streams.map { it.toOnline(item.source, trackKind) }
     }
 
-    /** Direct audio URL for playback. Blocking. YouTube URLs expire, so resolve right before playing. */
-    fun resolve(song: Song): String? {
-        song.remoteUrl?.let { return it }
+    /** Direct audio stream for playback or downloading. Uses short-lived cache for seeking/replay. */
+    fun resolveStream(
+        sourceName: String?,
+        key: String?,
+        remoteUrl: String? = null,
+        saavnQuality: SaavnQuality = SaavnQuality.MEDIUM
+    ): ResolvedStream? {
+        if (sourceName == OnlineSource.JioSaavn.name) {
+            val url = remoteUrl?.takeIf { it.isNotBlank() }?.let { applySaavnQuality(it, saavnQuality) }
+                ?: key?.takeIf { it.isNotBlank() }?.let { fetchSaavnTrackUrl(it, saavnQuality) }
+            return url?.let { ResolvedStream(it, "m4a", "audio/mp4") }
+        }
+        val safeKey = key?.takeIf { it.isNotBlank() } ?: return null
+        val cacheKey = "${sourceName.orEmpty()}:$safeKey"
+        val now = System.currentTimeMillis()
+        streamCache[cacheKey]?.let { cached ->
+            if (now - cached.cachedAtMs < STREAM_CACHE_TTL_MS) return cached.stream
+        }
+
         NewPipeInit.ensure()
-        val info = StreamInfo.getInfo(ServiceList.YouTube, song.remoteKey)
+        val info = StreamInfo.getInfo(ServiceList.YouTube, safeKey)
         val usable = info.audioStreams.filter { it.isUrl }
         val best = usable
             .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
             .sortedWith(compareByDescending<AudioStream> { it.format?.suffix == "m4a" }.thenByDescending { it.averageBitrate })
             .firstOrNull() ?: usable.maxByOrNull { it.averageBitrate }
-        return best?.content
+            ?: return null
+        val ext = best.format?.suffix?.lowercase()?.takeIf { it in setOf("m4a", "webm", "ogg", "mp3") } ?: "m4a"
+        val mime = when (ext) {
+            "webm" -> "audio/webm"
+            "ogg" -> "audio/ogg"
+            "mp3" -> "audio/mpeg"
+            else -> "audio/mp4"
+        }
+        val resolved = ResolvedStream(best.content, ext, mime)
+        streamCache[cacheKey] = CachedStream(resolved, now)
+        return resolved
+    }
+
+    fun resolve(song: Song, saavnQuality: SaavnQuality = SaavnQuality.MEDIUM): String? =
+        resolveStream(song.remote, song.remoteKey, song.remoteUrl, saavnQuality)?.url
+
+    private fun fetchSaavnTrackUrl(id: String, quality: SaavnQuality): String? {
+        val json = saavnCall("song.getDetails", "pids=${Uri.encode(id)}")
+        val arr = json.optJSONArray("songs") ?: return null
+        val encrypted = arr.optJSONObject(0)?.optJSONObject("more_info")?.optString("encrypted_media_url").orEmpty()
+        return if (encrypted.isBlank()) null else decryptSaavnUrl(encrypted, quality)
     }
 
     /** Downloaded files carry no embedded art, so remember the thumbnail URL per MediaStore id. */
     private fun saveDownloadArt(mediaId: Long, art: String) {
         val prefs = context.getSharedPreferences("music_prefs", Context.MODE_PRIVATE)
         val map = try {
-            org.json.JSONObject(prefs.getString(DOWNLOAD_ART_KEY, "{}"))
+            JSONObject(prefs.getString(DOWNLOAD_ART_KEY, "{}"))
         } catch (e: Exception) {
-            org.json.JSONObject()
+            JSONObject()
         }
         prefs.edit().putString(DOWNLOAD_ART_KEY, map.put(mediaId.toString(), art).toString()).apply()
     }
 
-    /** Saves the track to Music/OfflineMusic. Blocking. */
-    fun download(song: Song): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-        val url = resolve(song) ?: return false
-        val name = song.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80)
+    private fun sanitizedFileBase(title: String): String =
+        title.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().take(80).ifEmpty { "track" }
+
+    /** Saves the track to Music/OfflineMusic with progress updates. Blocking. */
+    fun downloadWithProgress(
+        song: Song,
+        saavnQuality: SaavnQuality = SaavnQuality.MEDIUM,
+        onProgress: (Float) -> Unit
+    ): DownloadOutcome {
+        val stream = resolveStream(song.remote, song.remoteKey, song.remoteUrl, saavnQuality)
+            ?: return DownloadOutcome.Failed("Couldn't resolve audio stream")
+        val baseName = sanitizedFileBase(song.title)
+        val fileName = "$baseName.${stream.extension}"
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            downloadMediaStoreQ(song, stream, fileName, onProgress)
+        } else {
+            downloadLegacy(song, stream, fileName, onProgress)
+        }
+    }
+
+    private fun downloadMediaStoreQ(
+        song: Song,
+        stream: ResolvedStream,
+        fileName: String,
+        onProgress: (Float) -> Unit
+    ): DownloadOutcome {
+        val resolver = context.contentResolver
+        val relPath = Environment.DIRECTORY_MUSIC + "/OfflineMusic/"
+        val existing = resolver.query(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            arrayOf(MediaStore.Audio.Media._ID),
+            "${MediaStore.Audio.Media.DISPLAY_NAME} = ? AND ${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?",
+            arrayOf(fileName, "%OfflineMusic%"),
+            null
+        )?.use { c -> c.moveToFirst() } ?: false
+        if (existing) {
+            return DownloadOutcome.AlreadyExists("\"${song.title}\" is already downloaded")
+        }
+
         val values = ContentValues().apply {
-            put(MediaStore.Audio.Media.DISPLAY_NAME, "$name.m4a")
-            put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
+            put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Audio.Media.MIME_TYPE, stream.mimeType)
             put(MediaStore.Audio.Media.TITLE, song.title)
             put(MediaStore.Audio.Media.ARTIST, song.artist)
-            put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/OfflineMusic")
+            put(MediaStore.Audio.Media.ALBUM, song.album)
+            put(MediaStore.Audio.Media.RELATIVE_PATH, relPath)
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
-        val resolver = context.contentResolver
-        val target = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+        val target = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+            ?: return DownloadOutcome.Failed("Couldn't create MediaStore entry")
+
         return try {
-            http.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", UA).build()).execute().use { r ->
-                val body = r.body ?: error("empty body")
-                resolver.openOutputStream(target)!!.use { out -> body.byteStream().copyTo(out) }
+            streamToOutput(stream.url, onProgress) { input, contentLength ->
+                resolver.openOutputStream(target)?.use { out ->
+                    copyWithProgress(input, out, contentLength, onProgress)
+                } ?: error("Cannot open output stream")
             }
             resolver.update(target, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
             song.artUri.takeIf { it != Uri.EMPTY }?.let { saveDownloadArt(ContentUris.parseId(target), it.toString()) }
-            true
+            DownloadOutcome.Saved("Saved to Music/OfflineMusic")
         } catch (e: Exception) {
             resolver.delete(target, null, null)
-            false
+            DownloadOutcome.Failed(e.message ?: "Download failed")
         }
     }
+
+    @Suppress("DEPRECATION")
+    private fun downloadLegacy(
+        song: Song,
+        stream: ResolvedStream,
+        fileName: String,
+        onProgress: (Float) -> Unit
+    ): DownloadOutcome {
+        val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+        val appDir = File(musicDir, "OfflineMusic")
+        val fallbackDir = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "OfflineMusic")
+        val dir = if (appDir.exists() || appDir.mkdirs()) appDir else fallbackDir.apply { mkdirs() }
+        val outFile = File(dir, fileName)
+        if (outFile.exists() && outFile.length() > 0L) {
+            return DownloadOutcome.AlreadyExists("\"${song.title}\" is already downloaded")
+        }
+        return try {
+            streamToOutput(stream.url, onProgress) { input, contentLength ->
+                outFile.outputStream().use { out ->
+                    copyWithProgress(input, out, contentLength, onProgress)
+                }
+            }
+            MediaScannerConnection.scanFile(context, arrayOf(outFile.absolutePath), arrayOf(stream.mimeType), null)
+            DownloadOutcome.Saved("Saved to ${dir.name}/$fileName")
+        } catch (e: Exception) {
+            outFile.delete()
+            DownloadOutcome.Failed(e.message ?: "Download failed")
+        }
+    }
+
+    private fun streamToOutput(
+        url: String,
+        onProgress: (Float) -> Unit,
+        writer: (java.io.InputStream, Long) -> Unit
+    ) {
+        onProgress(0f)
+        http.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", ONLINE_USER_AGENT).build()).execute().use { r ->
+            if (!r.isSuccessful) error("HTTP ${r.code}")
+            val body = r.body ?: error("Empty response")
+            writer(body.byteStream(), body.contentLength())
+        }
+    }
+
+    private fun copyWithProgress(
+        input: java.io.InputStream,
+        out: java.io.OutputStream,
+        contentLength: Long,
+        onProgress: (Float) -> Unit
+    ) {
+        val buf = ByteArray(16 * 1024)
+        var total = 0L
+        var lastReport = 0f
+        while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            out.write(buf, 0, read)
+            total += read
+            if (contentLength > 0) {
+                val p = (total.toFloat() / contentLength).coerceIn(0f, 1f)
+                if (p - lastReport >= 0.03f || p >= 1f) {
+                    lastReport = p
+                    onProgress(p)
+                }
+            }
+        }
+        onProgress(1f)
+    }
+
+    fun download(song: Song): Boolean = downloadWithProgress(song) {} is DownloadOutcome.Saved
 
     private fun searchYoutube(
         source: OnlineSource,
@@ -325,8 +504,8 @@ class OnlineMusicRepository(private val context: Context) {
                     val id = a.optString("id")
                     if (id.isBlank()) continue
                     out += OnlineItem(
-                        OnlineSource.JioSaavn, OnlineKind.ALBUM, id, a.optString("title").unescape(),
-                        a.optString("subtitle").unescape().ifBlank { a.optString("year") }, a.saavnImage()
+                        OnlineSource.JioSaavn, OnlineKind.ALBUM, id, unescapeHtml(a.optString("title")),
+                        unescapeHtml(a.optString("subtitle")).ifBlank { a.optString("year") }, a.saavnImage()
                     )
                 }
             }
@@ -346,7 +525,7 @@ class OnlineMusicRepository(private val context: Context) {
         getJson("$SAAVN_API?__call=$call&_format=json&_marker=0&api_version=4&ctx=web6dot0&$params")
 
     private fun getJson(url: String): JSONObject {
-        http.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", UA).build()).execute().use { r ->
+        http.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", ONLINE_USER_AGENT).build()).execute().use { r ->
             if (!r.isSuccessful) error("HTTP ${r.code}")
             return JSONObject(r.body?.string().orEmpty())
         }
@@ -355,15 +534,15 @@ class OnlineMusicRepository(private val context: Context) {
     private fun JSONObject.saavnImage(): String? =
         optString("image").takeIf { it.isNotBlank() }?.replace("150x150", "500x500")?.replace("50x50", "500x500")
 
-    private fun decryptSaavnUrl(encrypted: String): String? = try {
+    private fun decryptSaavnUrl(encrypted: String, quality: SaavnQuality = SaavnQuality.MEDIUM): String? = try {
         val cipher = javax.crypto.Cipher.getInstance("DES/ECB/PKCS5Padding")
         cipher.init(
             javax.crypto.Cipher.DECRYPT_MODE,
             javax.crypto.spec.SecretKeySpec("38346591".toByteArray(), "DES")
         )
-        String(cipher.doFinal(android.util.Base64.decode(encrypted, android.util.Base64.DEFAULT)))
+        val raw = String(cipher.doFinal(android.util.Base64.decode(encrypted, android.util.Base64.DEFAULT)))
             .replace("http://", "https://")
-            .replace("_96.mp4", "_160.mp4")
+        applySaavnQuality(raw, quality)
     } catch (e: Exception) {
         null
     }
@@ -378,15 +557,12 @@ class OnlineMusicRepository(private val context: Context) {
         }.orEmpty()
         return OnlineItem(
             OnlineSource.JioSaavn, OnlineKind.SONG, id,
-            optString("title").unescape(),
-            artists.ifBlank { optString("subtitle") }.unescape(),
+            unescapeHtml(optString("title")),
+            unescapeHtml(artists.ifBlank { optString("subtitle") }),
             saavnImage(),
             durationSec = more.optString("duration").toLongOrNull() ?: 0L,
             publishedText = more.optString("release_date").takeIf { it != "null" }.orEmpty(),
             streamUrl = url
         )
     }
-
-    private fun String.unescape() =
-        replace("&quot;", "\"").replace("&amp;", "&").replace("&#039;", "'").replace("&lt;", "<").replace("&gt;", ">")
 }

@@ -4,11 +4,24 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.MediaStore
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import org.json.JSONArray
 import org.json.JSONObject
+
+const val RESOLVE_SCHEME = "beats"
+const val RESOLVE_HOST = "resolve"
+
+private const val EXTRA_REMOTE = "beats_remote"
+private const val EXTRA_REMOTE_KEY = "beats_remote_key"
+private const val EXTRA_REMOTE_URL = "beats_remote_url"
+private const val EXTRA_DURATION = "beats_duration"
+private const val EXTRA_PUBLISHED = "beats_published"
+private const val EXTRA_PUBLISHED_TEXT = "beats_published_text"
+private const val EXTRA_FOLDER = "beats_folder"
 
 // --- DATA MODELS ---
 data class Song(
@@ -33,7 +46,12 @@ data class Playlist(val id: String, val name: String, val songIds: List<Long>)
 
 data class QueueItem(val mediaId: String, val title: String, val artist: String, val art: Uri?)
 
-data class SavedQueue(val ids: List<Long>, val index: Int, val position: Long)
+data class SavedQueue(
+    val ids: List<Long>,
+    val index: Int,
+    val position: Long,
+    val onlineSongs: List<Song> = emptyList()
+)
 
 enum class SortOrder(val label: String) {
     TITLE("Title"),
@@ -52,21 +70,73 @@ class SongActions(
     val onFavorite: (Song) -> Unit,
     val onPlayNext: (Song) -> Unit,
     val onAddToQueue: (Song) -> Unit,
-    val onAddToPlaylist: (Song) -> Unit
+    val onAddToPlaylist: (Song) -> Unit,
+    val onShare: (Song) -> Unit = {},
+    val onGoToAlbum: ((String) -> Unit)? = null,
+    val onGoToArtist: ((String) -> Unit)? = null,
+    val onDeleteLocal: ((Song) -> Unit)? = null
 )
 
-fun Song.toMediaItem(): MediaItem = MediaItem.Builder()
-    .setMediaId(id.toString())
-    .setUri(uri)
-    .setMediaMetadata(
-        MediaMetadata.Builder()
-            .setTitle(title)
-            .setArtist(artist)
-            .setAlbumTitle(album)
-            .setArtworkUri(artUri)
-            .build()
+fun buildResolveUri(source: String, key: String, remoteUrl: String? = null): Uri =
+    Uri.Builder()
+        .scheme(RESOLVE_SCHEME)
+        .authority(RESOLVE_HOST)
+        .appendQueryParameter("source", source)
+        .appendQueryParameter("key", key)
+        .apply { if (!remoteUrl.isNullOrBlank()) appendQueryParameter("url", remoteUrl) }
+        .build()
+
+fun Song.toMediaItem(): MediaItem {
+    val playbackUri = when {
+        uri != Uri.EMPTY -> uri
+        remote != null -> buildResolveUri(remote, remoteKey, remoteUrl)
+        else -> Uri.EMPTY
+    }
+    val extras = Bundle().apply {
+        remote?.let { putString(EXTRA_REMOTE, it) }
+        if (remoteKey.isNotBlank()) putString(EXTRA_REMOTE_KEY, remoteKey)
+        remoteUrl?.let { putString(EXTRA_REMOTE_URL, it) }
+        putLong(EXTRA_DURATION, duration)
+        putLong(EXTRA_PUBLISHED, published)
+        if (publishedText.isNotBlank()) putString(EXTRA_PUBLISHED_TEXT, publishedText)
+        if (folder.isNotBlank()) putString(EXTRA_FOLDER, folder)
+    }
+    return MediaItem.Builder()
+        .setMediaId(id.toString())
+        .setUri(playbackUri)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(title)
+                .setArtist(artist)
+                .setAlbumTitle(album)
+                .setArtworkUri(artUri.takeIf { it != Uri.EMPTY })
+                .setExtras(extras)
+                .build()
+        )
+        .build()
+}
+
+fun MediaItem.toSongFallback(isFavorite: Boolean = false): Song? {
+    val id = mediaId.toLongOrNull() ?: return null
+    val meta = mediaMetadata
+    val extras = meta.extras
+    return Song(
+        id = id,
+        title = meta.title?.toString()?.ifBlank { "Unknown" } ?: "Unknown",
+        artist = meta.artist?.toString().orEmpty(),
+        album = meta.albumTitle?.toString().orEmpty(),
+        duration = extras?.getLong(EXTRA_DURATION) ?: 0L,
+        uri = localConfiguration?.uri ?: Uri.EMPTY,
+        artUri = meta.artworkUri ?: Uri.EMPTY,
+        folder = extras?.getString(EXTRA_FOLDER).orEmpty(),
+        isFavorite = isFavorite,
+        published = extras?.getLong(EXTRA_PUBLISHED) ?: 0L,
+        publishedText = extras?.getString(EXTRA_PUBLISHED_TEXT).orEmpty(),
+        remote = extras?.getString(EXTRA_REMOTE),
+        remoteKey = extras?.getString(EXTRA_REMOTE_KEY).orEmpty(),
+        remoteUrl = extras?.getString(EXTRA_REMOTE_URL)
     )
-    .build()
+}
 
 // --- LOCAL MEDIASTORE SCANNER WITH ALBUM ART ---
 class MusicRepository(private val context: Context) {
@@ -77,6 +147,7 @@ class MusicRepository(private val context: Context) {
         val folderColumn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Audio.Media.RELATIVE_PATH
         } else {
+            @Suppress("DEPRECATION")
             MediaStore.Audio.Media.DATA
         }
         val proj = arrayOf(
@@ -137,7 +208,7 @@ class MusicRepository(private val context: Context) {
     }
 }
 
-// --- PERSISTENCE: favorites, playlists, play history, last queue ---
+// --- PERSISTENCE: favorites, playlists, play history, last queue, playback modes ---
 class MusicStore(context: Context) {
     private val prefs = context.getSharedPreferences("music_prefs", Context.MODE_PRIVATE)
 
@@ -174,7 +245,7 @@ class MusicStore(context: Context) {
                 remote = remote,
                 remoteKey = songKey,
                 remoteUrl = o.optString("url").takeIf { it.isNotBlank() },
-                isFavorite = true
+                isFavorite = key == "online_favorites"
             )
         }
     }
@@ -196,6 +267,12 @@ class MusicStore(context: Context) {
             )
         }
         prefs.edit().putString(prefKey, arr.toString()).apply()
+    }
+
+    fun loadOnlineCatalog(): List<Song> = loadOnlineFavorites("online_catalog")
+
+    fun saveOnlineCatalog(songs: List<Song>) {
+        saveOnlineFavorites(songs.distinctBy { it.id }.takeLast(500), "online_catalog")
     }
 
     fun loadPlaylists(): List<Playlist> {
@@ -243,17 +320,40 @@ class MusicStore(context: Context) {
         prefs.edit().putString("recents", ids.joinToString(",")).apply()
     }
 
-    fun saveQueue(ids: List<Long>, index: Int, position: Long) {
+    fun saveQueue(ids: List<Long>, index: Int, position: Long, onlineSongs: List<Song> = emptyList()) {
         prefs.edit()
             .putString("queue_ids", ids.joinToString(","))
             .putInt("queue_index", index)
             .putLong("queue_position", position)
+            .apply()
+        saveOnlineFavorites(onlineSongs.distinctBy { it.id }, "queue_online_songs")
+    }
+
+    fun clearQueue() {
+        prefs.edit()
+            .remove("queue_ids")
+            .remove("queue_index")
+            .remove("queue_position")
+            .remove("queue_online_songs")
             .apply()
     }
 
     fun loadQueue(): SavedQueue? {
         val ids = prefs.getString("queue_ids", "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }
         if (ids.isEmpty()) return null
-        return SavedQueue(ids, prefs.getInt("queue_index", 0), prefs.getLong("queue_position", 0L))
+        val online = loadOnlineFavorites("queue_online_songs")
+        return SavedQueue(ids, prefs.getInt("queue_index", 0), prefs.getLong("queue_position", 0L), online)
     }
+
+    fun saveShuffle(enabled: Boolean) {
+        prefs.edit().putBoolean("shuffle_enabled", enabled).apply()
+    }
+
+    fun loadShuffle(): Boolean = prefs.getBoolean("shuffle_enabled", false)
+
+    fun saveRepeatMode(mode: Int) {
+        prefs.edit().putInt("repeat_mode", mode).apply()
+    }
+
+    fun loadRepeatMode(): Int = prefs.getInt("repeat_mode", Player.REPEAT_MODE_OFF)
 }

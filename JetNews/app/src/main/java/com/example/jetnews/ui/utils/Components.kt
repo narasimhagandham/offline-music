@@ -4,78 +4,97 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 
 fun formatTime(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)
@@ -119,6 +138,7 @@ fun SongRow(
     isPlaying: Boolean,
     actions: SongActions,
     onClick: () -> Unit,
+    downloadState: DownloadState? = null,
     extraMenu: (@Composable (dismiss: () -> Unit) -> Unit)? = null
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -137,6 +157,20 @@ fun SongRow(
         supportingContent = { Text(song.subtitle(), maxLines = 1) },
         trailingContent = {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                when (downloadState) {
+                    is DownloadState.Running -> CircularProgressIndicator(
+                        progress = { downloadState.progress.coerceIn(0.05f, 1f) },
+                        modifier = Modifier.padding(end = 6.dp).size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                    is DownloadState.Completed -> Icon(
+                        Icons.Default.CheckCircle,
+                        "Downloaded",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(end = 4.dp).size(18.dp)
+                    )
+                    else -> Unit
+                }
                 if (current && isPlaying) Icon(Icons.Default.Equalizer, "Playing", tint = MaterialTheme.colorScheme.primary)
                 IconButton(onClick = { actions.onFavorite(song) }) {
                     Icon(
@@ -160,7 +194,29 @@ fun SongRow(
                             text = { Text("Add to playlist") },
                             onClick = { menu = false; actions.onAddToPlaylist(song) }
                         )
+                        if (song.remote == null && song.album.isNotBlank() && actions.onGoToAlbum != null) {
+                            DropdownMenuItem(
+                                text = { Text("Go to album") },
+                                onClick = { menu = false; actions.onGoToAlbum.invoke(song.album) }
+                            )
+                        }
+                        if (song.remote == null && song.artist.isNotBlank() && actions.onGoToArtist != null) {
+                            DropdownMenuItem(
+                                text = { Text("Go to artist") },
+                                onClick = { menu = false; actions.onGoToArtist.invoke(song.artist) }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Share") },
+                            onClick = { menu = false; actions.onShare(song) }
+                        )
                         extraMenu?.invoke { menu = false }
+                        if (song.remote == null && actions.onDeleteLocal != null) {
+                            DropdownMenuItem(
+                                text = { Text("Delete from device") },
+                                onClick = { menu = false; actions.onDeleteLocal.invoke(song) }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Info") },
                             onClick = { menu = false; showInfo = true }
@@ -182,16 +238,24 @@ fun SongRow(
                     song.publishedText.isNotBlank() -> song.publishedText
                     else -> "Unknown"
                 }
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (song.artist.isNotBlank()) Text("Artist: ${song.artist}")
+                    if (song.album.isNotBlank()) Text("Album: ${song.album}")
                     if (song.duration > 0) Text("Duration: ${formatTime(song.duration)}")
-                    Text("Uploaded: $uploaded")
+                    if (song.remote != null) {
+                        val src = OnlineSource.entries.firstOrNull { it.name == song.remote }?.label ?: song.remote
+                        Text("Source: $src")
+                        Text("Uploaded: $uploaded")
+                    } else if (song.folder.isNotBlank()) {
+                        Text("Folder: ${song.folder}")
+                    }
                 }
             }
         )
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SongList(
     songs: List<Song>,
@@ -201,43 +265,61 @@ fun SongList(
     onPlay: (Song) -> Unit,
     onShuffle: () -> Unit,
     emptyText: String,
+    downloads: Map<Long, DownloadState> = emptyMap(),
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null,
     header: (@Composable () -> Unit)? = null,
     extraMenu: ((Song) -> (@Composable (dismiss: () -> Unit) -> Unit))? = null
 ) {
-    LazyColumn(Modifier.fillMaxSize()) {
-        if (header != null) {
-            item { Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { header() } }
-        }
-        if (songs.isEmpty()) {
-            item {
-                Text(
-                    emptyText,
-                    Modifier.fillMaxWidth().padding(32.dp),
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+    val listContent: @Composable () -> Unit = {
+        LazyColumn(Modifier.fillMaxSize()) {
+            if (header != null) {
+                item { Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { header() } }
             }
-        } else {
-            item {
-                OutlinedButton(
-                    onClick = onShuffle,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-                ) {
-                    Icon(Icons.Default.Shuffle, null)
-                    Text("  Shuffle ${songs.size} songs")
+            if (songs.isEmpty()) {
+                item {
+                    Text(
+                        emptyText,
+                        Modifier.fillMaxWidth().padding(32.dp),
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                item {
+                    OutlinedButton(
+                        onClick = onShuffle,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                    ) {
+                        Icon(Icons.Default.Shuffle, null)
+                        Text("  Shuffle ${songs.size} songs")
+                    }
+                }
+                items(songs, key = { it.id }) { song ->
+                    SongRow(
+                        song = song,
+                        current = song.id == currentId,
+                        isPlaying = isPlaying,
+                        actions = actions,
+                        onClick = { onPlay(song) },
+                        downloadState = downloads[song.id],
+                        extraMenu = extraMenu?.invoke(song)
+                    )
                 }
             }
-            items(songs, key = { it.id }) { song ->
-                SongRow(
-                    song = song,
-                    current = song.id == currentId,
-                    isPlaying = isPlaying,
-                    actions = actions,
-                    onClick = { onPlay(song) },
-                    extraMenu = extraMenu?.invoke(song)
-                )
-            }
         }
+    }
+
+    if (onRefresh != null) {
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            listContent()
+        }
+    } else {
+        listContent()
     }
 }
 
@@ -250,10 +332,20 @@ fun GroupGrid(
     isPlaying: Boolean,
     actions: SongActions,
     onPlay: (Song, List<Song>) -> Unit,
-    onShuffle: (List<Song>) -> Unit
+    onShuffle: (List<Song>) -> Unit,
+    externalSelected: String? = null,
+    onExternalConsumed: (() -> Unit)? = null
 ) {
     val groups = remember(songs) { songs.groupBy(keyOf).toList().sortedBy { it.first.lowercase() } }
     var selected by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(externalSelected) {
+        if (externalSelected != null) {
+            selected = externalSelected
+            onExternalConsumed?.invoke()
+        }
+    }
+
     val selectedSongs = selected?.let { key -> groups.firstOrNull { it.first == key }?.second }
 
     if (selectedSongs == null) {
@@ -265,7 +357,7 @@ fun GroupGrid(
         }
         LazyVerticalGrid(
             columns = GridCells.Adaptive(150.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+            contentPadding = PaddingValues(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize()
@@ -328,13 +420,17 @@ fun PlaylistList(
     currentId: Long?,
     isPlaying: Boolean,
     actions: SongActions,
+    downloads: Map<Long, DownloadState> = emptyMap(),
     onPlay: (Song, List<Song>) -> Unit,
     onShuffle: (List<Song>) -> Unit,
     onCreate: () -> Unit,
+    onRename: (String, String) -> Unit,
     onDelete: (String) -> Unit,
-    onRemoveSong: (String, Song) -> Unit
+    onRemoveSong: (String, Song) -> Unit,
+    extraMenu: ((Song) -> (@Composable (dismiss: () -> Unit) -> Unit))? = null
 ) {
     var selectedId by remember { mutableStateOf<String?>(null) }
+    var renaming by remember { mutableStateOf<Playlist?>(null) }
     val playlist = playlists.firstOrNull { it.id == selectedId }
 
     if (playlist == null) {
@@ -351,28 +447,33 @@ fun PlaylistList(
                     Text("  New playlist")
                 }
             }
-            return
-        }
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(playlists, key = { it.id }) { pl ->
-                ListItem(
-                    modifier = Modifier.clickable { selectedId = pl.id },
-                    leadingContent = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
-                    headlineContent = { Text(pl.name, maxLines = 1) },
-                    supportingContent = { Text("${pl.songIds.count { it in songsById }} songs") },
-                    trailingContent = {
-                        IconButton(onClick = { onDelete(pl.id) }) { Icon(Icons.Default.Delete, "Delete playlist") }
-                    }
-                )
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(playlists, key = { it.id }) { pl ->
+                    val count = pl.songIds.count { it in songsById }
+                    ListItem(
+                        modifier = Modifier.clickable { selectedId = pl.id },
+                        leadingContent = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
+                        headlineContent = { Text(pl.name, maxLines = 1) },
+                        supportingContent = { Text("$count songs") },
+                        trailingContent = {
+                            Row {
+                                IconButton(onClick = { renaming = pl }) { Icon(Icons.Default.Edit, "Rename playlist") }
+                                IconButton(onClick = { onDelete(pl.id) }) { Icon(Icons.Default.Delete, "Delete playlist") }
+                            }
+                        }
+                    )
+                }
             }
         }
     } else {
         BackHandler { selectedId = null }
         val list = playlist.songIds.mapNotNull { songsById[it] }
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { selectedId = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 Text(playlist.name, Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.titleMedium)
+                IconButton(onClick = { renaming = playlist }) { Icon(Icons.Default.Edit, "Rename") }
             }
             Box(Modifier.weight(1f)) {
                 SongList(
@@ -380,6 +481,7 @@ fun PlaylistList(
                     currentId = currentId,
                     isPlaying = isPlaying,
                     actions = actions,
+                    downloads = downloads,
                     onPlay = { onPlay(it, list) },
                     onShuffle = { onShuffle(list) },
                     emptyText = "This playlist is empty",
@@ -389,11 +491,37 @@ fun PlaylistList(
                                 text = { Text("Remove from playlist") },
                                 onClick = { dismiss(); onRemoveSong(playlist.id, song) }
                             )
+                            extraMenu?.invoke(song)?.invoke(dismiss)
                         }
                     }
                 )
             }
         }
+    }
+
+    renaming?.let { pl ->
+        var name by remember(pl.id) { mutableStateOf(pl.name) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Rename Playlist") },
+            text = {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (name.isNotBlank()) {
+                        onRename(pl.id, name.trim())
+                        renaming = null
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } }
+        )
     }
 }
 
@@ -407,11 +535,25 @@ fun MiniPlayer(
     onNext: () -> Unit,
     onPrev: () -> Unit
 ) {
+    var dragAccumulator by remember { mutableFloatStateOf(0f) }
     Surface(
         tonalElevation = 3.dp,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).clickable(onClick = onOpen)
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragAccumulator = 0f },
+                    onHorizontalDrag = { _, dragAmount -> dragAccumulator += dragAmount },
+                    onDragEnd = {
+                        if (dragAccumulator < -90f) onNext() else if (dragAccumulator > 90f) onPrev()
+                        dragAccumulator = 0f
+                    }
+                )
+            }
+            .clickable(onClick = onOpen)
     ) {
         Column {
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
@@ -446,7 +588,11 @@ fun NowPlayingSheet(
     shuffle: Boolean,
     repeatMode: Int,
     speed: Float,
-    sleepActive: Boolean,
+    sleepEndAt: Long?,
+    sleepAfterTrack: Boolean,
+    lyricsState: LyricsUiState,
+    downloadState: DownloadState?,
+    onRequestLyrics: () -> Unit,
     onDismiss: () -> Unit,
     onToggle: () -> Unit,
     onNext: () -> Unit,
@@ -456,16 +602,38 @@ fun NowPlayingSheet(
     onShuffle: () -> Unit,
     onRepeat: () -> Unit,
     onSpeed: () -> Unit,
-    onSleep: (Int) -> Unit,
+    onSleep: (minutes: Int, endOfTrack: Boolean) -> Unit,
+    onDownload: () -> Unit,
+    onShare: () -> Unit,
     onQueue: () -> Unit,
     onEqualizer: () -> Unit
 ) {
     var sleepMenu by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf<Float?>(null) }
+    var showLyrics by remember { mutableStateOf(false) }
+    var sleepRemainingMin by remember { mutableStateOf(0) }
     val duration = song.duration.coerceAtLeast(1L)
     val shownPos = dragging ?: position.toFloat()
     val accent = MaterialTheme.colorScheme.primary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val sleepActive = sleepEndAt != null || sleepAfterTrack
+
+    LaunchedEffect(showLyrics, song.id) {
+        if (showLyrics) onRequestLyrics()
+    }
+
+    LaunchedEffect(sleepEndAt) {
+        val end = sleepEndAt ?: run {
+            sleepRemainingMin = 0
+            return@LaunchedEffect
+        }
+        while (true) {
+            val remMs = (end - System.currentTimeMillis()).coerceAtLeast(0L)
+            sleepRemainingMin = ((remMs + 59_999L) / 60_000L).toInt()
+            if (remMs == 0L) break
+            delay(15_000L)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -478,25 +646,49 @@ fun NowPlayingSheet(
                 .padding(horizontal = 24.dp).padding(bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                Modifier.weight(1f).aspectRatio(1f)
-                    .clip(RoundedCornerShape(if (settings.lowPower) 8.dp else 40.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.MusicNote, null, Modifier.size(72.dp), tint = muted)
-                AsyncImage(
-                    model = song.artUri,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+            if (showLyrics) {
+                LyricsPanel(
+                    state = lyricsState,
+                    positionMs = position,
+                    onSeek = onSeek,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
                 )
+            } else {
+                var artDrag by remember { mutableFloatStateOf(0f) }
+                Box(
+                    Modifier.weight(1f).aspectRatio(1f)
+                        .clip(RoundedCornerShape(if (settings.lowPower) 8.dp else 40.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { artDrag = 0f },
+                                onHorizontalDrag = { _, d -> artDrag += d },
+                                onDragEnd = {
+                                    if (artDrag < -110f) onNext() else if (artDrag > 110f) onPrev()
+                                    artDrag = 0f
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.MusicNote, null, Modifier.size(72.dp), tint = muted)
+                    AsyncImage(
+                        model = song.artUri,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
+
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(song.title, maxLines = 1, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(song.artist, maxLines = 1, color = muted)
+                }
+                IconButton(onClick = { showLyrics = !showLyrics }) {
+                    Icon(Icons.Default.Lyrics, "Lyrics", tint = if (showLyrics) accent else muted)
                 }
                 IconButton(onClick = onFavorite) {
                     Icon(
@@ -559,21 +751,129 @@ fun NowPlayingSheet(
             ) {
                 TextSpeed(speed, onSpeed)
                 Box {
-                    IconButton(onClick = { sleepMenu = true }) {
+                    Row(
+                        Modifier.clickable { sleepMenu = true }.padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Icon(Icons.Default.Bedtime, "Sleep timer", tint = if (sleepActive) accent else muted)
+                        if (sleepAfterTrack) {
+                            Spacer(Modifier.width(4.dp))
+                            Text("End", style = MaterialTheme.typography.labelSmall, color = accent)
+                        } else if (sleepRemainingMin > 0) {
+                            Spacer(Modifier.width(4.dp))
+                            Text("${sleepRemainingMin}m", style = MaterialTheme.typography.labelSmall, color = accent)
+                        }
                     }
                     DropdownMenu(expanded = sleepMenu, onDismissRequest = { sleepMenu = false }) {
-                        listOf(0 to "Off", 15 to "15 minutes", 30 to "30 minutes", 45 to "45 minutes", 60 to "1 hour")
+                        DropdownMenuItem(text = { Text("Off") }, onClick = { sleepMenu = false; onSleep(0, false) })
+                        DropdownMenuItem(
+                            text = { Text("End of current song") },
+                            onClick = { sleepMenu = false; onSleep(0, true) }
+                        )
+                        listOf(15 to "15 minutes", 30 to "30 minutes", 45 to "45 minutes", 60 to "1 hour")
                             .forEach { (min, label) ->
                                 DropdownMenuItem(
                                     text = { Text(label) },
-                                    onClick = { sleepMenu = false; onSleep(min) }
+                                    onClick = { sleepMenu = false; onSleep(min, false) }
                                 )
                             }
                     }
                 }
+                if (song.remote != null) {
+                    IconButton(onClick = onDownload) {
+                        when (downloadState) {
+                            is DownloadState.Running -> CircularProgressIndicator(
+                                progress = { downloadState.progress.coerceIn(0.05f, 1f) },
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp
+                            )
+                            is DownloadState.Completed -> Icon(Icons.Default.CheckCircle, "Downloaded", tint = accent)
+                            else -> Icon(Icons.Default.Download, "Download", tint = muted)
+                        }
+                    }
+                }
+                IconButton(onClick = onShare) { Icon(Icons.Default.Share, "Share", tint = muted) }
                 IconButton(onClick = onQueue) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = muted) }
                 IconButton(onClick = onEqualizer) { Icon(Icons.Default.Equalizer, "Equalizer", tint = muted) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricsPanel(
+    state: LyricsUiState,
+    positionMs: Long,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        when (state) {
+            LyricsUiState.Idle, LyricsUiState.Loading -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator()
+                Spacer(Modifier.height(12.dp))
+                Text("Looking up lyrics…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            LyricsUiState.NotFound -> Text(
+                "No lyrics found for this track",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            is LyricsUiState.Loaded -> {
+                val data = state.data
+                if (data.synced.isNotEmpty()) {
+                    val activeIndex = LrcParser.activeLineIndex(data.synced, positionMs)
+                    val listState = rememberLazyListState()
+                    LaunchedEffect(activeIndex) {
+                        if (activeIndex >= 0) {
+                            listState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
+                        }
+                    }
+                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+                        itemsIndexed(data.synced, key = { i, line -> "${line.timeMs}_$i" }) { i, line ->
+                            val isActive = i == activeIndex
+                            Text(
+                                text = line.text,
+                                style = if (isActive) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onSeek(line.timeMs) }
+                                    .padding(vertical = 8.dp, horizontal = 4.dp)
+                            )
+                        }
+                        if (data.source.isNotBlank()) {
+                            item {
+                                Text(
+                                    "Source: ${data.source}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 12.dp)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        Text(data.plain.orEmpty(), style = MaterialTheme.typography.bodyLarge)
+                        if (data.source.isNotBlank()) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                "Source: ${data.source}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
             }
         }
     }

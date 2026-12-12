@@ -17,14 +17,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withContext
 
 enum class DiscoverMode(val label: String) {
     ALL("All"),
@@ -39,60 +35,43 @@ enum class DiscoverMode(val label: String) {
 @Composable
 fun DiscoverTab(
     settings: AppSettings,
-    online: OnlineMusicRepository,
+    discoverCache: Map<DiscoverKey, List<Song>>,
+    loadingKey: DiscoverKey?,
+    errorKey: DiscoverKey?,
     favIds: Set<Long>,
     currentId: Long?,
     isPlaying: Boolean,
     actions: SongActions,
+    downloads: Map<Long, DownloadState>,
+    onLoad: (DiscoverMode, String?, Boolean) -> Unit,
     onPlay: (Song, List<Song>) -> Unit,
     recentSongs: List<Song>,
     mostPlayedSongs: List<Song>,
     onShuffle: (List<Song>) -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    extraMenu: ((Song) -> (@Composable (dismiss: () -> Unit) -> Unit))? = null
 ) {
     val languages = MUSIC_LANGUAGES.filter { it in settings.musicLanguages }
-    var mode by remember { mutableStateOf(DiscoverMode.ALL) }
-    var language by remember { mutableStateOf<String?>(null) }
+    var modeName by rememberSaveable { mutableStateOf(DiscoverMode.ALL.name) }
+    val mode = DiscoverMode.entries.firstOrNull { it.name == modeName } ?: DiscoverMode.ALL
+    var language by rememberSaveable { mutableStateOf<String?>(null) }
     val activeLanguage = language?.takeIf { it in languages } ?: languages.firstOrNull()
 
-    var items by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    var reload by remember { mutableStateOf(0) }
+    val channelsKey = remember(mode, settings.followedChannels) {
+        if (mode == DiscoverMode.FOLLOWING) settings.followedChannels.joinToString(",") { it.url } else ""
+    }
+    val key = DiscoverKey(mode, activeLanguage, channelsKey)
 
-    LaunchedEffect(mode, activeLanguage, settings.followedChannels, reload) {
-        failed = false
-        items = emptyList()
-        if (mode == DiscoverMode.RECENT || mode == DiscoverMode.MOST) return@LaunchedEffect
-        if ((mode == DiscoverMode.WEEKLY || mode == DiscoverMode.TOP) && activeLanguage == null) return@LaunchedEffect
-        loading = true
-        try {
-            val result = withContext(Dispatchers.IO) {
-                when (mode) {
-                    DiscoverMode.ALL -> online.latestSongs(activeLanguage)
-                    DiscoverMode.RECENT, DiscoverMode.MOST -> emptyList()
-                    DiscoverMode.WEEKLY -> online.weeklySongs(activeLanguage!!)
-                    DiscoverMode.TOP -> online.topSongs(activeLanguage!!)
-                    DiscoverMode.FOLLOWING -> coroutineScope {
-                        settings.followedChannels.map { ch ->
-                            async { runCatching { online.channelVideos(ch).take(10) }.getOrDefault(emptyList()) }
-                        }.awaitAll()
-                    }.flatMap { it }.sortedByDescending { it.published }
-                }
-            }
-            items = result.map { it.toSong() }.distinctBy { it.id }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            failed = true
-        }
-        loading = false
+    LaunchedEffect(key) {
+        onLoad(mode, activeLanguage, false)
     }
 
+    val loading = loadingKey == key
+    val failed = errorKey == key && key !in discoverCache
     val base = when (mode) {
         DiscoverMode.RECENT -> recentSongs
         DiscoverMode.MOST -> mostPlayedSongs
-        else -> items
+        else -> discoverCache[key].orEmpty()
     }
     val shown = base.map { it.copy(isFavorite = it.id in favIds) }
     val emptyText = when {
@@ -106,13 +85,15 @@ fun DiscoverTab(
         else -> "Nothing found"
     }
 
+    val canRefresh = mode != DiscoverMode.RECENT && mode != DiscoverMode.MOST
+
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             DiscoverMode.entries.forEach { m ->
-                FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m.label) })
+                FilterChip(selected = mode == m, onClick = { modeName = m.name }, label = { Text(m.label) })
             }
         }
         if (mode == DiscoverMode.ALL || mode == DiscoverMode.WEEKLY || mode == DiscoverMode.TOP) {
@@ -131,17 +112,22 @@ fun DiscoverTab(
                 currentId = currentId,
                 isPlaying = isPlaying,
                 actions = actions,
+                downloads = downloads,
+                isRefreshing = loading,
+                onRefresh = if (canRefresh) { { onLoad(mode, activeLanguage, true) } } else null,
                 onPlay = { onPlay(it, shown) },
                 onShuffle = { onShuffle(shown) },
                 emptyText = emptyText,
                 header = {
-                    if (failed) TextButton(onClick = { reload++ }) { Text("Retry") }
-                    else if ((mode == DiscoverMode.WEEKLY || mode == DiscoverMode.TOP) && languages.isEmpty()) {
+                    if (failed) {
+                        TextButton(onClick = { onLoad(mode, activeLanguage, true) }) { Text("Retry") }
+                    } else if ((mode == DiscoverMode.WEEKLY || mode == DiscoverMode.TOP) && languages.isEmpty()) {
                         TextButton(onClick = onOpenSettings) {
                             Text("Choose languages", color = MaterialTheme.colorScheme.primary)
                         }
                     }
-                }
+                },
+                extraMenu = extraMenu
             )
         }
     }
