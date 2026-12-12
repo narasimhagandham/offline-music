@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -76,6 +77,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -116,17 +118,22 @@ fun SubScreen(
 private fun SettingsCard(
     icon: ImageVector,
     title: String,
+    summary: String? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(vertical = 8.dp)) {
+        Column(Modifier.padding(vertical = 6.dp)) {
             Row(
-                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -144,14 +151,34 @@ private fun SettingsCard(
                     }
                 }
                 Spacer(Modifier.width(12.dp))
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (!expanded && !summary.isNullOrBlank()) {
+                        Text(
+                            summary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Icon(
+                    if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            content()
+            AnimatedVisibility(visible = expanded) {
+                Column(Modifier.padding(bottom = 4.dp)) {
+                    content()
+                }
+            }
         }
     }
 }
@@ -199,6 +226,7 @@ fun SettingsScreen(
     autoBackupLocation: String = "Downloads/Beats/$AUTO_BACKUP_FILENAME",
     lastAutoBackupAt: Long = 0L,
     onChange: (AppSettings) -> Unit,
+    onOpenEqualizer: () -> Unit = {},
     onSelectAutoBackupFolder: (Uri) -> Boolean = { false },
     onExportBackup: () -> String,
     onImportBackup: (String) -> Boolean,
@@ -261,7 +289,11 @@ fun SettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            SettingsCard(icon = Icons.Default.Palette, title = "Appearance") {
+            SettingsCard(
+                icon = Icons.Default.Palette,
+                title = "Appearance",
+                summary = "${settings.theme.label}${if (settings.dynamicColor) " • Dynamic" else ""}"
+            ) {
                 PickerRow("Theme", settings.theme.label) { showThemeDialog = true }
                 CardDivider()
                 SwitchRow(
@@ -271,19 +303,25 @@ fun SettingsScreen(
                 ) { onChange(settings.copy(dynamicColor = it)) }
                 CardDivider()
                 SwitchRow(
-                    "Reduce animations",
-                    "Skip screen transitions between tabs",
-                    settings.reduceAnimations
-                ) { onChange(settings.copy(reduceAnimations = it)) }
-                CardDivider()
-                SwitchRow(
                     "Low power mode",
                     "Refresh UI less frequently during playback",
                     settings.lowPower
                 ) { onChange(settings.copy(lowPower = it)) }
             }
 
-            SettingsCard(icon = Icons.Default.GraphicEq, title = "Playback & audio") {
+            SettingsCard(
+                icon = Icons.Default.GraphicEq,
+                title = "Playback & audio",
+                summary = "${settings.audioQuality.targetKbps} kbps • Equalizer • Speed & audio controls"
+            ) {
+                ListItem(
+                    modifier = Modifier.clickable(onClick = onOpenEqualizer),
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = { Icon(Icons.Default.Equalizer, null, tint = MaterialTheme.colorScheme.primary) },
+                    headlineContent = { Text("Equalizer", fontWeight = FontWeight.Medium) },
+                    supportingContent = { Text("Adjust presets, frequency bands & bass boost") }
+                )
+                CardDivider()
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                     Text("Streaming & download quality", fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(8.dp))
@@ -301,6 +339,44 @@ fun SettingsScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                    }
+                }
+                CardDivider()
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Text("10s seek & playback speed controls", fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !settings.seekAndSpeedAllSongs,
+                            onClick = { onChange(settings.copy(seekAndSpeedAllSongs = false)) },
+                            label = { Text("Following videos only", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = settings.seekAndSpeedAllSongs,
+                            onClick = { onChange(settings.copy(seekAndSpeedAllSongs = true)) },
+                            label = { Text("All songs & videos", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                CardDivider()
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Text("Track audio language selector", fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = settings.audioLangFollowingOnly,
+                            onClick = { onChange(settings.copy(audioLangFollowingOnly = true)) },
+                            label = { Text("Following videos only", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = !settings.audioLangFollowingOnly,
+                            onClick = { onChange(settings.copy(audioLangFollowingOnly = false)) },
+                            label = { Text("All YouTube tracks", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
                 CardDivider()
@@ -322,7 +398,11 @@ fun SettingsScreen(
                 ) { onChange(settings.copy(skipSilence = it)) }
             }
 
-            SettingsCard(icon = Icons.Default.Explore, title = "Discover & following") {
+            SettingsCard(
+                icon = Icons.Default.Explore,
+                title = "Discover & following",
+                summary = "${settings.musicLanguages.size} languages • ${settings.followedChannels.size} channels"
+            ) {
                 val langSummary = if (settings.musicLanguages.isEmpty()) {
                     "None selected — tap to choose"
                 } else {
@@ -377,7 +457,11 @@ fun SettingsScreen(
                 }
             }
 
-            SettingsCard(icon = Icons.Default.LibraryMusic, title = "Local library") {
+            SettingsCard(
+                icon = Icons.Default.LibraryMusic,
+                title = "Local library",
+                summary = if (settings.offlineSongs) "Offline enabled • Sort: ${settings.defaultSort.label}" else "Offline songs disabled"
+            ) {
                 SwitchRow(
                     "Offline songs",
                     "Show device music and Songs/Albums tabs",
@@ -452,7 +536,11 @@ fun SettingsScreen(
                 }
             }
 
-            SettingsCard(icon = Icons.Default.Backup, title = "Backup & restore") {
+            SettingsCard(
+                icon = Icons.Default.Backup,
+                title = "Backup & restore",
+                summary = if (settings.autoBackup) "Auto backup on" else "Auto backup off"
+            ) {
                 val backupStatus = remember(lastAutoBackupAt, autoBackupLocation, settings.autoBackup) {
                     when {
                         !settings.autoBackup -> "Auto backup off ($autoBackupLocation)"

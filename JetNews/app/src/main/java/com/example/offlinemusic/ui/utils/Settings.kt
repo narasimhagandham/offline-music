@@ -51,8 +51,9 @@ data class AppSettings(
     val resumeOnLaunch: Boolean = true,
     val skipSilence: Boolean = false,
     val autoBackup: Boolean = true,
+    val seekAndSpeedAllSongs: Boolean = false,
+    val audioLangFollowingOnly: Boolean = true,
     val lowPower: Boolean = false,
-    val reduceAnimations: Boolean = false,
     val offlineSongs: Boolean = true,
     val audioQuality: AudioQuality = AudioQuality.MEDIUM,
     val preferredAudioLanguage: String = "en",
@@ -173,8 +174,9 @@ fun exportSettingsJson(
             .put("resumeOnLaunch", settings.resumeOnLaunch)
             .put("skipSilence", settings.skipSilence)
             .put("autoBackup", settings.autoBackup)
+            .put("seekAndSpeedAllSongs", settings.seekAndSpeedAllSongs)
+            .put("audioLangFollowingOnly", settings.audioLangFollowingOnly)
             .put("lowPower", settings.lowPower)
-            .put("reduceAnimations", settings.reduceAnimations)
             .put("offlineSongs", settings.offlineSongs)
             .put("audioQuality", settings.audioQuality.name)
             .put("preferredAudioLanguage", settings.preferredAudioLanguage)
@@ -225,8 +227,9 @@ fun importSettingsJson(raw: String): ImportedSettingsBackup? = runCatching {
         resumeOnLaunch = sObj.optBoolean("resumeOnLaunch", d.resumeOnLaunch),
         skipSilence = sObj.optBoolean("skipSilence", d.skipSilence),
         autoBackup = sObj.optBoolean("autoBackup", d.autoBackup),
+        seekAndSpeedAllSongs = sObj.optBoolean("seekAndSpeedAllSongs", d.seekAndSpeedAllSongs),
+        audioLangFollowingOnly = sObj.optBoolean("audioLangFollowingOnly", d.audioLangFollowingOnly),
         lowPower = sObj.optBoolean("lowPower", d.lowPower),
-        reduceAnimations = sObj.optBoolean("reduceAnimations", d.reduceAnimations),
         offlineSongs = sObj.optBoolean("offlineSongs", d.offlineSongs),
         audioQuality = runCatching { AudioQuality.valueOf(sObj.optString("audioQuality", d.audioQuality.name)) }
             .getOrDefault(d.audioQuality),
@@ -292,8 +295,9 @@ class SettingsStore(context: Context) {
             resumeOnLaunch = prefs.getBoolean("resume", d.resumeOnLaunch),
             skipSilence = prefs.getBoolean("skip_silence", d.skipSilence),
             autoBackup = prefs.getBoolean("auto_backup", d.autoBackup),
+            seekAndSpeedAllSongs = prefs.getBoolean("seek_speed_all_songs", d.seekAndSpeedAllSongs),
+            audioLangFollowingOnly = prefs.getBoolean("audio_lang_following_only", d.audioLangFollowingOnly),
             lowPower = prefs.getBoolean("low_power", d.lowPower),
-            reduceAnimations = prefs.getBoolean("reduce_animations", d.reduceAnimations),
             offlineSongs = prefs.getBoolean("offline_songs", d.offlineSongs),
             audioQuality = runCatching { AudioQuality.valueOf(rawQuality.orEmpty()) }
                 .getOrDefault(d.audioQuality),
@@ -314,8 +318,9 @@ class SettingsStore(context: Context) {
             .putBoolean("resume", s.resumeOnLaunch)
             .putBoolean("skip_silence", s.skipSilence)
             .putBoolean("auto_backup", s.autoBackup)
+            .putBoolean("seek_speed_all_songs", s.seekAndSpeedAllSongs)
+            .putBoolean("audio_lang_following_only", s.audioLangFollowingOnly)
             .putBoolean("low_power", s.lowPower)
-            .putBoolean("reduce_animations", s.reduceAnimations)
             .putBoolean("offline_songs", s.offlineSongs)
             .putString("audio_quality", s.audioQuality.name)
             .putString("preferred_audio_lang", s.preferredAudioLanguage)

@@ -101,6 +101,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         private set
 
     var screen by mutableStateOf(AppScreen.MAIN)
+    var equalizerReturnScreen by mutableStateOf(AppScreen.MAIN)
     var tab by mutableStateOf(AppTab.DISCOVER)
     var query by mutableStateOf("")
     var searchOpen by mutableStateOf(false)
@@ -934,10 +935,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun cycleSpeed() {
-        val steps = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
-        val next = steps.firstOrNull { it > speed + 0.01f } ?: steps.first()
-        controller?.setPlaybackSpeed(next)
+    fun setPlaybackSpeed(newSpeed: Float) {
+        val clamped = newSpeed.coerceIn(0.5f, 2.0f)
+        controller?.setPlaybackSpeed(clamped)
+        speed = clamped
     }
 
     fun clearQueue() {

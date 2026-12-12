@@ -51,7 +51,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -435,7 +434,9 @@ fun MusicContent(
         }
     }
 
-    BackHandler(enabled = vm.screen != AppScreen.MAIN) { vm.screen = AppScreen.MAIN }
+    BackHandler(enabled = vm.screen != AppScreen.MAIN) {
+        vm.screen = if (vm.screen == AppScreen.EQUALIZER) vm.equalizerReturnScreen else AppScreen.MAIN
+    }
     BackHandler(enabled = vm.screen == AppScreen.MAIN && vm.browse != null) { vm.browse = null }
     BackHandler(enabled = vm.screen == AppScreen.MAIN && vm.searchOpen && vm.browse == null) {
         vm.setSearchOpenState(false)
@@ -448,13 +449,17 @@ fun MusicContent(
             autoBackupLocation = vm.autoBackupLocation,
             lastAutoBackupAt = vm.lastAutoBackupAt,
             onChange = { vm.updateSettings(it) },
+            onOpenEqualizer = {
+                vm.equalizerReturnScreen = AppScreen.SETTINGS
+                vm.screen = AppScreen.EQUALIZER
+            },
             onSelectAutoBackupFolder = { vm.setAutoBackupFolder(it) },
             onExportBackup = { vm.exportAllBackupJson() },
             onImportBackup = { vm.importAllBackupJson(it) },
             onBack = { vm.screen = AppScreen.MAIN }
         )
 
-        AppScreen.EQUALIZER -> EqualizerScreen(onBack = { vm.screen = AppScreen.MAIN })
+        AppScreen.EQUALIZER -> EqualizerScreen(onBack = { vm.screen = vm.equalizerReturnScreen })
 
         AppScreen.DOWNLOADS -> DownloadsScreen(
             entries = downloadEntries.values.toList(),
@@ -560,16 +565,6 @@ fun MusicContent(
                         Box {
                             IconButton(onClick = { moreMenu = true }) { Icon(Icons.Default.MoreVert, "More") }
                             DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Equalizer") },
-                                    leadingIcon = { Icon(Icons.Default.Equalizer, null) },
-                                    onClick = { moreMenu = false; vm.screen = AppScreen.EQUALIZER }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Queue") },
-                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
-                                    onClick = { moreMenu = false; vm.screen = AppScreen.QUEUE }
-                                )
                                 val activeDl = downloadEntries.values.count { it.state is DownloadState.Running }
                                 DropdownMenuItem(
                                     text = { Text(if (activeDl > 0) "Downloads ($activeDl)" else "Downloads") },
@@ -722,7 +717,13 @@ fun MusicContent(
                                         vm.play(s, browseSongs)
                                     }
                                 },
-                                onShuffle = { vm.shuffleAll(browseSongs) },
+                                onShuffle = {
+                                    if (vm.tab == AppTab.FOLLOWING && opened.kind == OnlineKind.CHANNEL) {
+                                        vm.shuffleFromFollowing(browseSongs)
+                                    } else {
+                                        vm.shuffleAll(browseSongs)
+                                    }
+                                },
                                 emptyText = if (vm.browseLoading) "Loading…" else "Nothing found",
                                 extraMenu = downloadMenu
                             )
@@ -940,7 +941,7 @@ fun MusicContent(
                             )
                         }
                     }
-                    if (settings.reduceAnimations || settings.lowPower) {
+                    if (settings.lowPower) {
                         tabContent(vm.tab)
                     } else {
                         Crossfade(targetState = vm.tab, label = "Tab") { t -> tabContent(t) }
@@ -963,7 +964,7 @@ fun MusicContent(
             downloadState = downloads[currentSong.id],
             availableAudioTracks = vm.availableAudioTracks,
             activeAudioLang = vm.activeAudioLang,
-            showSeek10s = vm.playingFromFollowing,
+            isFromFollowing = vm.playingFromFollowing,
             onRequestLyrics = { vm.loadLyrics(currentSong) },
             onRequestAudioTracks = { vm.loadAudioTracks(currentSong) },
             onSelectAudioLanguage = { lang -> vm.selectAudioLanguage(lang, currentSong) },
@@ -975,8 +976,14 @@ fun MusicContent(
             onFavorite = { vm.toggleFav(currentSong) },
             onShuffle = { vm.toggleShuffle() },
             onRepeat = { vm.cycleRepeatMode() },
-            onSpeed = { vm.cycleSpeed() },
+            onSelectSpeed = { vm.setPlaybackSpeed(it) },
             onDownload = { vm.downloadSong(currentSong) },
+            onEqualizer = {
+                vm.showFullPlayer = false
+                vm.equalizerReturnScreen = AppScreen.MAIN
+                vm.screen = AppScreen.EQUALIZER
+            },
+            onShare = { shareSong(ctx, currentSong) },
             onQueue = {
                 vm.showFullPlayer = false
                 vm.screen = AppScreen.QUEUE

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -790,7 +792,7 @@ fun NowPlayingSheet(
     downloadState: DownloadState?,
     availableAudioTracks: List<AudioTrackOption>,
     activeAudioLang: String,
-    showSeek10s: Boolean,
+    isFromFollowing: Boolean,
     onRequestLyrics: () -> Unit,
     onRequestAudioTracks: () -> Unit,
     onSelectAudioLanguage: (String) -> Unit,
@@ -802,11 +804,14 @@ fun NowPlayingSheet(
     onFavorite: () -> Unit,
     onShuffle: () -> Unit,
     onRepeat: () -> Unit,
-    onSpeed: () -> Unit,
+    onSelectSpeed: (Float) -> Unit,
     onDownload: () -> Unit,
+    onEqualizer: () -> Unit,
+    onShare: () -> Unit,
     onQueue: () -> Unit
 ) {
     var langMenu by remember { mutableStateOf(false) }
+    var speedMenu by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf<Float?>(null) }
     var showLyrics by remember { mutableStateOf(false) }
     val duration = song.duration.coerceAtLeast(1L)
@@ -814,6 +819,9 @@ fun NowPlayingSheet(
     val accent = MaterialTheme.colorScheme.primary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val isYtTrack = song.remote == OnlineSource.YouTube.name || song.remote == OnlineSource.YouTubeMusic.name
+    val showSeekAndSpeed = settings.seekAndSpeedAllSongs || isFromFollowing
+    val showAudioLang = isYtTrack && availableAudioTracks.isNotEmpty() &&
+        (!settings.audioLangFollowingOnly || isFromFollowing)
 
     val ctx = LocalContext.current
     val baseBg = MaterialTheme.colorScheme.surfaceContainerLow
@@ -863,9 +871,9 @@ fun NowPlayingSheet(
                 .padding(horizontal = 20.dp)
                 .padding(top = 10.dp, bottom = 12.dp)
         ) {
-            val fixedControlsBudget = if (showSeek10s) 275.dp else 230.dp
-            val minSpacingBudget = 64.dp
-            val artSize = minOf(maxWidth, (maxHeight - fixedControlsBudget - minSpacingBudget).coerceAtLeast(180.dp))
+            val fixedControlsBudget = if (showSeekAndSpeed) 318.dp else 268.dp
+            val minSpacingBudget = 60.dp
+            val artSize = minOf(maxWidth, (maxHeight - fixedControlsBudget - minSpacingBudget).coerceAtLeast(160.dp))
             Column(
                 Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -924,7 +932,7 @@ fun NowPlayingSheet(
                         Text(song.title, maxLines = 1, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(song.artist, maxLines = 1, color = muted)
                     }
-                    if (isYtTrack && availableAudioTracks.isNotEmpty()) {
+                    if (showAudioLang) {
                         Box {
                             Row(
                                 Modifier.clickable { langMenu = true }.padding(horizontal = 6.dp, vertical = 8.dp),
@@ -983,107 +991,169 @@ fun NowPlayingSheet(
                     Text(formatTime(duration), style = MaterialTheme.typography.labelMedium)
                 }
 
-                if (showLyrics) Spacer(Modifier.height(12.dp)) else Spacer(Modifier.weight(1f))
+                if (showLyrics) Spacer(Modifier.height(10.dp)) else Spacer(Modifier.weight(1f))
 
-                Row(
+                Column(
                     Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (song.remote != null) {
-                        val dlEnabled = downloadState !is DownloadState.Completed && downloadState !is DownloadState.Running
-                        Box(
-                            Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .clickable(enabled = dlEnabled, onClick = onDownload),
-                            contentAlignment = Alignment.Center
+                    if (showSeekAndSpeed) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            when (downloadState) {
-                                is DownloadState.Running -> CircularProgressIndicator(
-                                    progress = { downloadState.progress.coerceIn(0.05f, 1f) },
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                is DownloadState.Completed -> Icon(Icons.Default.CheckCircle, "Downloaded", tint = accent, modifier = Modifier.size(22.dp))
-                                else -> Icon(Icons.Default.Download, "Download", tint = muted, modifier = Modifier.size(22.dp))
+                            TextButton(onClick = { onSeek((position - 10_000L).coerceAtLeast(0L)) }) {
+                                Icon(Icons.Default.Replay10, "Rewind 10 seconds", Modifier.size(22.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("-10s")
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Box {
+                                Surface(
+                                    onClick = { speedMenu = true },
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Speed,
+                                            "Playback speed",
+                                            tint = if (speed != 1f) accent else muted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            "${"%.2f".format(speed).trimEnd('0').trimEnd('.')}x",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (speed != 1f) accent else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Icon(
+                                            Icons.Default.ArrowDropDown,
+                                            null,
+                                            tint = muted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
+                                    listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { s ->
+                                        val selected = kotlin.math.abs(speed - s) < 0.01f
+                                        DropdownMenuItem(
+                                            text = { Text("${"%.2f".format(s).trimEnd('0').trimEnd('.')}x") },
+                                            leadingIcon = { if (selected) Icon(Icons.Default.Check, null) },
+                                            onClick = {
+                                                speedMenu = false
+                                                onSelectSpeed(s)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            TextButton(onClick = { onSeek((position + 10_000L).coerceAtMost(duration)) }) {
+                                Text("+10s")
+                                Spacer(Modifier.width(4.dp))
+                                Icon(Icons.Default.Forward10, "Forward 10 seconds", Modifier.size(22.dp))
                             }
                         }
-                    } else {
-                        Spacer(Modifier.size(32.dp))
                     }
-                    Box(
-                        Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onShuffle),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Shuffle, "Shuffle", tint = if (shuffle) accent else muted, modifier = Modifier.size(24.dp))
-                    }
-                    Box(
-                        Modifier.size(46.dp).clip(CircleShape).clickable(onClick = onPrev),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(38.dp))
-                    }
-                    FilledIconButton(
-                        onClick = onToggle,
-                        modifier = Modifier.size(width = 92.dp, height = 72.dp),
-                        shape = if (isPlaying) RoundedCornerShape(24.dp) else CircleShape,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Icon(
-                            if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            if (isPlaying) "Pause" else "Play",
-                            Modifier.size(40.dp)
-                        )
-                    }
-                    Box(
-                        Modifier.size(46.dp).clip(CircleShape).clickable(onClick = onNext),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.SkipNext, "Next", Modifier.size(38.dp))
-                    }
-                    Box(
-                        Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onRepeat),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                            "Repeat",
-                            tint = if (repeatMode == Player.REPEAT_MODE_OFF) muted else accent,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Box(
-                        Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onQueue),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = muted, modifier = Modifier.size(22.dp))
-                    }
-                }
-                if (showSeek10s) {
+
                     Row(
-                        Modifier.fillMaxWidth().padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = { onSeek((position - 10_000L).coerceAtLeast(0L)) }) {
-                            Icon(Icons.Default.Replay10, "Rewind 10 seconds", Modifier.size(22.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("-10s")
+                        IconButton(onClick = onShuffle, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Default.Shuffle, "Shuffle", tint = if (shuffle) accent else muted, modifier = Modifier.size(24.dp))
                         }
-                        Spacer(Modifier.width(12.dp))
-                        TextSpeed(speed, onSpeed)
-                        Spacer(Modifier.width(12.dp))
-                        TextButton(onClick = { onSeek((position + 10_000L).coerceAtMost(duration)) }) {
-                            Text("+10s")
-                            Spacer(Modifier.width(4.dp))
-                            Icon(Icons.Default.Forward10, "Forward 10 seconds", Modifier.size(22.dp))
+                        IconButton(onClick = onPrev, modifier = Modifier.size(52.dp)) {
+                            Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(38.dp))
+                        }
+                        FilledIconButton(
+                            onClick = onToggle,
+                            modifier = Modifier.size(width = 96.dp, height = 72.dp),
+                            shape = if (isPlaying) RoundedCornerShape(24.dp) else CircleShape,
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        ) {
+                            Icon(
+                                if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                if (isPlaying) "Pause" else "Play",
+                                Modifier.size(40.dp)
+                            )
+                        }
+                        IconButton(onClick = onNext, modifier = Modifier.size(52.dp)) {
+                            Icon(Icons.Default.SkipNext, "Next", Modifier.size(38.dp))
+                        }
+                        IconButton(onClick = onRepeat, modifier = Modifier.size(44.dp)) {
+                            Icon(
+                                if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                "Repeat",
+                                tint = if (repeatMode == Player.REPEAT_MODE_OFF) muted else accent,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (song.remote != null) {
+                                val dlEnabled = downloadState !is DownloadState.Completed && downloadState !is DownloadState.Running
+                                IconButton(
+                                    onClick = onDownload,
+                                    enabled = dlEnabled,
+                                    modifier = Modifier.size(42.dp)
+                                ) {
+                                    when (downloadState) {
+                                        is DownloadState.Running -> CircularProgressIndicator(
+                                            progress = { downloadState.progress.coerceIn(0.05f, 1f) },
+                                            modifier = Modifier.size(20.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        is DownloadState.Completed -> Icon(
+                                            Icons.Default.CheckCircle,
+                                            "Downloaded",
+                                            tint = accent,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        else -> Icon(
+                                            Icons.Default.Download,
+                                            "Download",
+                                            tint = muted,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = onEqualizer, modifier = Modifier.size(42.dp)) {
+                                Icon(Icons.Default.Equalizer, "Equalizer", tint = muted, modifier = Modifier.size(22.dp))
+                            }
+                            IconButton(onClick = onShare, modifier = Modifier.size(42.dp)) {
+                                Icon(Icons.Default.Share, "Share", tint = muted, modifier = Modifier.size(22.dp))
+                            }
+                            IconButton(onClick = onQueue, modifier = Modifier.size(42.dp)) {
+                                Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = muted, modifier = Modifier.size(22.dp))
+                            }
                         }
                     }
                 }
+
                 if (showLyrics) Spacer(Modifier.height(8.dp)) else Spacer(Modifier.weight(1f))
             }
         }
@@ -1169,10 +1239,4 @@ private fun LyricsPanel(
     }
 }
 
-@Composable
-private fun TextSpeed(speed: Float, onClick: () -> Unit) {
-    Row(Modifier.clickable(onClick = onClick).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Default.Speed, "Playback speed", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(" ${"%.2f".format(speed).trimEnd('0').trimEnd('.')}x", style = MaterialTheme.typography.labelLarge)
-    }
-}
+// NowPlayingSheet speed control now uses an inline dropdown menu.
