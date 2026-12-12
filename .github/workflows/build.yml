@@ -22,11 +22,23 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('JetNews/**/*.gradle*', 'JetNews/gradle/libs.versions.toml', 'JetNews/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
       - name: Auto-format and Build Debug APK
-        run: ./gradlew assembleDebug -x spotlessCheck -x spotlessKotlinCheck -x spotlessKotlinApply
+        env:
+          GRADLE_OPTS: "-Djava.net.preferIPv4Stack=true -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=60000"
+        run: ./gradlew assembleDebug -x spotlessCheck -x spotlessKotlinCheck -x spotlessKotlinApply --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
