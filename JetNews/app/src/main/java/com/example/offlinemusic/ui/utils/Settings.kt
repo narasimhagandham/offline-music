@@ -50,6 +50,7 @@ data class AppSettings(
     val defaultSort: SortOrder = SortOrder.TITLE,
     val resumeOnLaunch: Boolean = true,
     val skipSilence: Boolean = false,
+    val autoBackup: Boolean = true,
     val lowPower: Boolean = false,
     val reduceAnimations: Boolean = false,
     val offlineSongs: Boolean = true,
@@ -171,6 +172,7 @@ fun exportSettingsJson(
             .put("defaultSort", settings.defaultSort.name)
             .put("resumeOnLaunch", settings.resumeOnLaunch)
             .put("skipSilence", settings.skipSilence)
+            .put("autoBackup", settings.autoBackup)
             .put("lowPower", settings.lowPower)
             .put("reduceAnimations", settings.reduceAnimations)
             .put("offlineSongs", settings.offlineSongs)
@@ -222,6 +224,7 @@ fun importSettingsJson(raw: String): ImportedSettingsBackup? = runCatching {
             .getOrDefault(d.defaultSort),
         resumeOnLaunch = sObj.optBoolean("resumeOnLaunch", d.resumeOnLaunch),
         skipSilence = sObj.optBoolean("skipSilence", d.skipSilence),
+        autoBackup = sObj.optBoolean("autoBackup", d.autoBackup),
         lowPower = sObj.optBoolean("lowPower", d.lowPower),
         reduceAnimations = sObj.optBoolean("reduceAnimations", d.reduceAnimations),
         offlineSongs = sObj.optBoolean("offlineSongs", d.offlineSongs),
@@ -288,6 +291,7 @@ class SettingsStore(context: Context) {
                 .getOrDefault(d.defaultSort),
             resumeOnLaunch = prefs.getBoolean("resume", d.resumeOnLaunch),
             skipSilence = prefs.getBoolean("skip_silence", d.skipSilence),
+            autoBackup = prefs.getBoolean("auto_backup", d.autoBackup),
             lowPower = prefs.getBoolean("low_power", d.lowPower),
             reduceAnimations = prefs.getBoolean("reduce_animations", d.reduceAnimations),
             offlineSongs = prefs.getBoolean("offline_songs", d.offlineSongs),
@@ -309,6 +313,7 @@ class SettingsStore(context: Context) {
             .putString("sort", s.defaultSort.name)
             .putBoolean("resume", s.resumeOnLaunch)
             .putBoolean("skip_silence", s.skipSilence)
+            .putBoolean("auto_backup", s.autoBackup)
             .putBoolean("low_power", s.lowPower)
             .putBoolean("reduce_animations", s.reduceAnimations)
             .putBoolean("offline_songs", s.offlineSongs)

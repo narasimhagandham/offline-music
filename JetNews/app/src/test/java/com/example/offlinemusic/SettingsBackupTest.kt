@@ -25,6 +25,7 @@ class SettingsBackupTest {
             defaultSort = SortOrder.RECENT,
             resumeOnLaunch = false,
             skipSilence = true,
+            autoBackup = false,
             lowPower = true,
             reduceAnimations = true,
             offlineSongs = false,

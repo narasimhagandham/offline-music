@@ -861,10 +861,11 @@ fun NowPlayingSheet(
                 .background(Brush.verticalGradient(listOf(topTint, baseBg)))
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(top = 10.dp, bottom = 16.dp)
+                .padding(top = 10.dp, bottom = 12.dp)
         ) {
-            val reservedForControls = if (showSeek10s) 320.dp else 270.dp
-            val artSize = minOf(maxWidth, (maxHeight - reservedForControls).coerceAtLeast(180.dp))
+            val fixedControlsBudget = if (showSeek10s) 275.dp else 230.dp
+            val minSpacingBudget = 64.dp
+            val artSize = minOf(maxWidth, (maxHeight - fixedControlsBudget - minSpacingBudget).coerceAtLeast(180.dp))
             Column(
                 Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -876,15 +877,17 @@ fun NowPlayingSheet(
                         .clip(CircleShape)
                         .background(muted.copy(alpha = 0.45f))
                 )
-                Spacer(Modifier.height(12.dp))
                 if (showLyrics) {
+                    Spacer(Modifier.height(12.dp))
                     LyricsPanel(
                         state = lyricsState,
                         positionMs = position,
                         onSeek = onSeek,
                         modifier = Modifier.weight(1f).fillMaxWidth()
                     )
+                    Spacer(Modifier.height(16.dp))
                 } else {
+                    Spacer(Modifier.weight(1f))
                     var artDrag by remember { mutableFloatStateOf(0f) }
                     Surface(
                         shape = RoundedCornerShape(if (settings.lowPower) 12.dp else 28.dp),
@@ -913,9 +916,9 @@ fun NowPlayingSheet(
                             )
                         }
                     }
+                    Spacer(Modifier.weight(1f))
                 }
 
-                Spacer(Modifier.height(18.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(song.title, maxLines = 1, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -979,7 +982,9 @@ fun NowPlayingSheet(
                     Text(formatTime(shownPos.toLong()), style = MaterialTheme.typography.labelMedium)
                     Text(formatTime(duration), style = MaterialTheme.typography.labelMedium)
                 }
-                Spacer(Modifier.height(10.dp))
+
+                if (showLyrics) Spacer(Modifier.height(12.dp)) else Spacer(Modifier.weight(1f))
+
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1079,9 +1084,7 @@ fun NowPlayingSheet(
                         }
                     }
                 }
-                if (!showLyrics) {
-                    Spacer(Modifier.weight(1f))
-                }
+                if (showLyrics) Spacer(Modifier.height(8.dp)) else Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -1097,7 +1100,7 @@ private fun LyricsPanel(
     Box(
         modifier
             .clip(RoundedCornerShape(24.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
             .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {

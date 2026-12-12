@@ -56,6 +56,8 @@ object AudioFx {
 
     var info by mutableStateOf<FxInfo?>(null)
         private set
+
+    var onPersisted: (() -> Unit)? = null
     var settings by mutableStateOf(FxSettings())
         private set
 
@@ -181,6 +183,7 @@ object AudioFx {
             .putInt("loudness_gain_mb", s.loudnessGainMb)
             .putString("preset", s.preset)
             .apply()
+        onPersisted?.invoke()
     }
 
     fun presetLevels(name: String, info: FxInfo): List<Int> {

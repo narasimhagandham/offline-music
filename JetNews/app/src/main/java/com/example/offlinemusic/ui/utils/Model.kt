@@ -443,4 +443,16 @@ class MusicStore(context: Context) {
     fun saveRecentSearches(queries: List<String>) {
         prefs.edit().putString("recent_searches", JSONArray(queries.take(10)).toString()).apply()
     }
+
+    fun isAutoRestoreChecked(): Boolean = prefs.getBoolean("auto_restore_checked", false)
+
+    fun setAutoRestoreChecked(checked: Boolean) {
+        prefs.edit().putBoolean("auto_restore_checked", checked).apply()
+    }
+
+    fun loadLastAutoBackupAt(): Long = prefs.getLong("last_auto_backup_at", 0L)
+
+    fun saveLastAutoBackupAt(timestampMs: Long) {
+        prefs.edit().putLong("last_auto_backup_at", timestampMs).apply()
+    }
 }

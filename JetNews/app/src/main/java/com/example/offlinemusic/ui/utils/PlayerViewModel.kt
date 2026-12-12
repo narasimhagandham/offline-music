@@ -2,6 +2,7 @@ package com.example.offlinemusic.ui
 
 import android.app.Application
 import android.content.ComponentName
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -23,6 +24,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -63,6 +65,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val online = app.onlineRepository
     private val lyricsRepo = app.lyricsRepository
     private val downloadManager = app.downloadManager
+    private val autoBackupManager = AutoBackupManager(app)
 
     val downloads: StateFlow<Map<Long, DownloadState>> = downloadManager.states
     val downloadEntries: StateFlow<Map<Long, DownloadEntry>> = downloadManager.entries
@@ -169,8 +172,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     var lyricsStates by mutableStateOf<Map<Long, LyricsUiState>>(emptyMap())
         private set
 
+    var lastAutoBackupAt by mutableLongStateOf(store.loadLastAutoBackupAt())
+        private set
+    var autoBackupLocation by mutableStateOf(autoBackupManager.folderDisplayText())
+        private set
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var searchJob: Job? = null
+    private var autoBackupJob: Job? = null
+    private var lastBackupHash: Int? = null
+    private var autoRestoreCompleted = store.isAutoRestoreChecked()
+    private var autoRestoreRunning = false
     private var queueRestored = false
     private var localLoadAttempted = false
 
@@ -224,6 +236,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
+        AudioFx.onPersisted = { scheduleAutoBackup() }
+        attemptInitialAutoRestore(markCheckedIfMissing = false)
         val token = SessionToken(app, ComponentName(app, MusicPlaybackService::class.java))
         val future = MediaController.Builder(app, token).buildAsync()
         controllerFuture = future
@@ -264,6 +278,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             localLoadAttempted = true
             maybeRestoreQueue()
         }
+        if (!autoRestoreCompleted) {
+            attemptInitialAutoRestore(markCheckedIfMissing = true)
+        }
     }
 
     fun refreshLocalSongs() {
@@ -290,6 +307,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateSettings(newSettings: AppSettings) {
+        updateSettingsInternal(newSettings, triggerBackup = true)
+    }
+
+    private fun updateSettingsInternal(newSettings: AppSettings, triggerBackup: Boolean) {
         val prevOffline = settings.offlineSongs
         val prevSort = settings.defaultSort
         settings = newSettings
@@ -300,6 +321,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (prevSort != newSettings.defaultSort) sort = newSettings.defaultSort
         if (prevOffline != newSettings.offlineSongs) refreshLocalSongs()
+        if (triggerBackup) {
+            if (newSettings.autoBackup) scheduleAutoBackup() else autoBackupJob?.cancel()
+        }
     }
 
     private fun maybeRestoreQueue() {
@@ -694,12 +718,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    fun importAllBackupJson(raw: String): Boolean {
+    fun importAllBackupJson(raw: String): Boolean = applyBackupJson(raw, fromAutoRestore = false)
+
+    private fun applyBackupJson(raw: String, fromAutoRestore: Boolean): Boolean {
         val backup = importSettingsJson(raw) ?: return false
-        updateSettings(backup.settings)
+        updateSettingsInternal(backup.settings, triggerBackup = false)
         backup.fx?.let { fx ->
             AudioFx.update(fx)
+            AudioFx.onPersisted = null
             AudioFx.persist()
+            AudioFx.onPersisted = { scheduleAutoBackup() }
         }
         backup.favoriteIds?.let { ids ->
             favorites = ids
@@ -710,13 +738,105 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             store.saveOnlineFavorites(list)
         }
         backup.playlists?.let { list ->
-            updatePlaylists(list)
+            playlists = list
+            store.savePlaylists(list)
         }
         backup.onlineCatalog?.let { list ->
             val merged = (onlineCatalog + list).distinctBy { it.id }.takeLast(500)
             onlineCatalog = merged
             onlineSongs = onlineSongs + list.associateBy { it.id }
             store.saveOnlineCatalog(merged)
+        }
+        lastBackupHash = exportAllBackupJson().hashCode()
+        if (!fromAutoRestore && backup.settings.autoBackup) {
+            scheduleAutoBackup(delayMs = 500L)
+        }
+        return true
+    }
+
+    private fun isUserStateEmpty(): Boolean =
+        favorites.isEmpty() && onlineFavs.isEmpty() && playlists.isEmpty() && recents.isEmpty()
+
+    private fun attemptInitialAutoRestore(markCheckedIfMissing: Boolean) {
+        if (autoRestoreCompleted || autoRestoreRunning) return
+        if (!isUserStateEmpty()) {
+            autoRestoreCompleted = true
+            store.setAutoRestoreChecked(true)
+            return
+        }
+        autoRestoreRunning = true
+        viewModelScope.launch {
+            try {
+                val found = withContext(Dispatchers.IO) { autoBackupManager.findLatestBackupJson() }
+                if (found != null && isUserStateEmpty() && applyBackupJson(found.json, fromAutoRestore = true)) {
+                    autoRestoreCompleted = true
+                    store.setAutoRestoreChecked(true)
+                    autoBackupLocation = autoBackupManager.folderDisplayText()
+                    if (hasAudioPermission && settings.offlineSongs) refreshLocalSongs()
+                    emit("Restored backup from ${found.label}")
+                } else if (markCheckedIfMissing) {
+                    autoRestoreCompleted = true
+                    store.setAutoRestoreChecked(true)
+                }
+            } finally {
+                autoRestoreRunning = false
+            }
+        }
+    }
+
+    fun scheduleAutoBackup(delayMs: Long = 2_500L) {
+        if (!settings.autoBackup) {
+            autoBackupJob?.cancel()
+            return
+        }
+        autoBackupJob?.cancel()
+        autoBackupJob = viewModelScope.launch {
+            delay(delayMs)
+            writeAutoBackupNow()
+        }
+    }
+
+    fun flushAutoBackupIfPending() {
+        val job = autoBackupJob ?: return
+        if (!job.isActive || !settings.autoBackup) return
+        job.cancel()
+        viewModelScope.launch(NonCancellable) {
+            writeAutoBackupNow()
+        }
+    }
+
+    private suspend fun writeAutoBackupNow() {
+        val json = exportAllBackupJson()
+        val hash = json.hashCode()
+        if (hash == lastBackupHash) return
+        val ok = withContext(Dispatchers.IO) { autoBackupManager.writeAutoBackup(json) }
+        if (ok) {
+            lastBackupHash = hash
+            val now = System.currentTimeMillis()
+            lastAutoBackupAt = now
+            store.saveLastAutoBackupAt(now)
+            autoBackupLocation = autoBackupManager.folderDisplayText()
+        }
+    }
+
+    fun setAutoBackupFolder(treeUri: Uri): Boolean {
+        val ok = autoBackupManager.setBackupFolder(treeUri)
+        if (!ok) return false
+        autoBackupLocation = autoBackupManager.folderDisplayText()
+        viewModelScope.launch {
+            if (isUserStateEmpty()) {
+                val found = withContext(Dispatchers.IO) { autoBackupManager.findLatestBackupJson() }
+                if (found != null && applyBackupJson(found.json, fromAutoRestore = true)) {
+                    autoRestoreCompleted = true
+                    store.setAutoRestoreChecked(true)
+                    emit("Restored backup from ${found.label}")
+                    return@launch
+                }
+            }
+            if (settings.autoBackup) {
+                lastBackupHash = null
+                writeAutoBackupNow()
+            }
         }
         return true
     }
@@ -731,10 +851,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 onlineFavs + song.copy(isFavorite = true, uri = android.net.Uri.EMPTY)
             }
             store.saveOnlineFavorites(onlineFavs)
+            scheduleAutoBackup()
             return
         }
         favorites = if (song.id in favorites) favorites - song.id else favorites + song.id
         store.saveFavorites(favorites)
+        scheduleAutoBackup()
     }
 
     fun createPlaylist(name: String) {
@@ -797,6 +919,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun updatePlaylists(list: List<Playlist>) {
         playlists = list
         store.savePlaylists(list)
+        scheduleAutoBackup()
     }
 
     fun toggleShuffle() {
@@ -892,6 +1015,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        AudioFx.onPersisted = null
         controller?.removeListener(playerListener)
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onCleared()

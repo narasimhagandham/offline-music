@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -195,7 +196,10 @@ private fun PickerRow(title: String, value: String, onClick: () -> Unit) {
 fun SettingsScreen(
     settings: AppSettings,
     folders: List<Pair<String, Int>>,
+    autoBackupLocation: String = "Downloads/Beats/$AUTO_BACKUP_FILENAME",
+    lastAutoBackupAt: Long = 0L,
     onChange: (AppSettings) -> Unit,
+    onSelectAutoBackupFolder: (Uri) -> Boolean = { false },
     onExportBackup: () -> String,
     onImportBackup: (String) -> Boolean,
     onBack: () -> Unit
@@ -210,6 +214,16 @@ fun SettingsScreen(
     var showSortDialog by remember { mutableStateOf(false) }
     var channelsExpanded by remember { mutableStateOf(false) }
     var foldersExpanded by remember { mutableStateOf(false) }
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val ok = onSelectAutoBackupFolder(uri)
+        scope.launch {
+            snackbar.showSnackbar(if (ok) "Auto-backup folder updated" else "Couldn't use selected folder")
+        }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -439,8 +453,40 @@ fun SettingsScreen(
             }
 
             SettingsCard(icon = Icons.Default.Backup, title = "Backup & restore") {
+                val backupStatus = remember(lastAutoBackupAt, autoBackupLocation, settings.autoBackup) {
+                    when {
+                        !settings.autoBackup -> "Auto backup off ($autoBackupLocation)"
+                        lastAutoBackupAt > 0L -> {
+                            val timeStr = java.text.DateFormat.getDateTimeInstance(
+                                java.text.DateFormat.SHORT,
+                                java.text.DateFormat.SHORT
+                            ).format(java.util.Date(lastAutoBackupAt))
+                            "Updated $timeStr • $autoBackupLocation"
+                        }
+                        else -> "Saves automatically on likes, playlists & settings changes"
+                    }
+                }
+                SwitchRow(
+                    "Auto backup",
+                    backupStatus,
+                    settings.autoBackup
+                ) { onChange(settings.copy(autoBackup = it)) }
+                CardDivider()
                 ListItem(
-                    modifier = Modifier.clickable { exportLauncher.launch("beats-backup.json") },
+                    modifier = Modifier.clickable { folderPickerLauncher.launch(null) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = { Icon(Icons.Default.FolderOpen, null, tint = MaterialTheme.colorScheme.primary) },
+                    headlineContent = { Text("Auto-backup folder", fontWeight = FontWeight.Medium) },
+                    supportingContent = {
+                        Text(
+                            "$autoBackupLocation (pick folder to persist across reinstall on Android 11+)",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                )
+                CardDivider()
+                ListItem(
+                    modifier = Modifier.clickable { exportLauncher.launch(MANUAL_BACKUP_FILENAME) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     leadingContent = { Icon(Icons.Default.FileUpload, null, tint = MaterialTheme.colorScheme.primary) },
                     headlineContent = { Text("Export settings & library", fontWeight = FontWeight.Medium) },

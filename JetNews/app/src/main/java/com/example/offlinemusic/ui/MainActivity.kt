@@ -338,7 +338,10 @@ fun MusicContent(
                 if (hasAudioPermission && settings.offlineSongs) vm.refreshLocalSongs()
             }
             if (event == Lifecycle.Event.ON_PAUSE) resumed = false
-            if (event == Lifecycle.Event.ON_STOP) vm.savePlaybackState()
+            if (event == Lifecycle.Event.ON_STOP) {
+                vm.savePlaybackState()
+                vm.flushAutoBackupIfPending()
+            }
         }
         owner?.lifecycle?.addObserver(observer)
         onDispose { owner?.lifecycle?.removeObserver(observer) }
@@ -442,7 +445,10 @@ fun MusicContent(
         AppScreen.SETTINGS -> SettingsScreen(
             settings = settings,
             folders = folders,
+            autoBackupLocation = vm.autoBackupLocation,
+            lastAutoBackupAt = vm.lastAutoBackupAt,
             onChange = { vm.updateSettings(it) },
+            onSelectAutoBackupFolder = { vm.setAutoBackupFolder(it) },
             onExportBackup = { vm.exportAllBackupJson() },
             onImportBackup = { vm.importAllBackupJson(it) },
             onBack = { vm.screen = AppScreen.MAIN }
