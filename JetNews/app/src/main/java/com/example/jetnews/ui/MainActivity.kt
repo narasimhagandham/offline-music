@@ -346,7 +346,9 @@ fun MusicContent(
             } else {
                 null
             },
-            onDeleteLocal = { requestDeleteSong(it) }
+            onDeleteLocal = { requestDeleteSong(it) },
+            onPlayNextAll = { vm.playNextList(it) },
+            onAddAllToQueue = { vm.addListToQueue(it) }
         )
     }
 
@@ -602,17 +604,47 @@ fun MusicContent(
                                         vm.updateSettings(settings.copy(followedChannels = list))
                                         vm.emit(if (following) "Unfollowed ${opened.title}" else "Following ${opened.title}")
                                     }) { Text(if (following) "Following" else "Follow") }
+                                } else if (vm.browseTracks.isNotEmpty()) {
+                                    var browseMenu by remember { mutableStateOf(false) }
+                                    Box {
+                                        IconButton(onClick = { browseMenu = true }) {
+                                            Icon(Icons.Default.MoreVert, "More")
+                                        }
+                                        DropdownMenu(expanded = browseMenu, onDismissRequest = { browseMenu = false }) {
+                                            DropdownMenuItem(
+                                                text = { Text("Play next") },
+                                                onClick = {
+                                                    browseMenu = false
+                                                    vm.playNextList(vm.browseTracks)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Add to queue") },
+                                                onClick = {
+                                                    browseMenu = false
+                                                    vm.addListToQueue(vm.browseTracks)
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             Box(Modifier.weight(1f)) {
+                                val browseSongs = vm.browseTracks.map { it.copy(isFavorite = it.id in onlineFavIds) }
                                 SongList(
-                                    songs = vm.browseTracks.map { it.copy(isFavorite = it.id in onlineFavIds) },
+                                    songs = browseSongs,
                                     currentId = currentId,
                                     isPlaying = isPlaying,
                                     actions = actions,
                                     downloads = downloads,
-                                    onPlay = { vm.play(it, vm.browseTracks) },
-                                    onShuffle = { vm.shuffleAll(vm.browseTracks) },
+                                    onPlay = { s ->
+                                        if (opened.kind == OnlineKind.CHANNEL) {
+                                            vm.play(s, listOf(s))
+                                        } else {
+                                            vm.play(s, browseSongs)
+                                        }
+                                    },
+                                    onShuffle = { vm.shuffleAll(browseSongs) },
                                     emptyText = if (vm.browseLoading) "Loading…" else "Nothing found",
                                     extraMenu = downloadMenu
                                 )
@@ -631,6 +663,7 @@ fun MusicContent(
                             actions = actions,
                             onPlay = vm::play,
                             onOpen = vm::openOnline,
+                            onEnqueueCollection = vm::enqueueOnlineCollection,
                             extraMenu = downloadMenu
                         )
                     }

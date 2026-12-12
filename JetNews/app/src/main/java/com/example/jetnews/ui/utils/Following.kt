@@ -175,7 +175,7 @@ fun FollowingTab(
                                     isPlaying = isPlaying,
                                     downloadState = downloads[song.id],
                                     actions = actions,
-                                    onPlay = { onPlay(song, tracks) },
+                                    onPlay = { onPlay(song, listOf(song)) },
                                     extraMenu = extraMenu(song)
                                 )
                             }

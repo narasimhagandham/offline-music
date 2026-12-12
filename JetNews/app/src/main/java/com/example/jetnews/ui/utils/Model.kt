@@ -90,7 +90,9 @@ class SongActions(
     val onAddToPlaylist: (Song) -> Unit,
     val onShare: (Song) -> Unit = {},
     val onGoToAlbum: ((String) -> Unit)? = null,
-    val onDeleteLocal: ((Song) -> Unit)? = null
+    val onDeleteLocal: ((Song) -> Unit)? = null,
+    val onPlayNextAll: (List<Song>) -> Unit = {},
+    val onAddAllToQueue: (List<Song>) -> Unit = {}
 )
 
 fun buildResolveUri(source: String, key: String, remoteUrl: String? = null, lang: String? = null): Uri =

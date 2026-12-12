@@ -572,6 +572,54 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         emit("Added to queue: ${song.title}")
     }
 
+    fun playNextList(songs: List<Song>) {
+        if (songs.isEmpty()) {
+            emit("No tracks to add")
+            return
+        }
+        val ctrl = controller ?: return
+        if (ctrl.mediaItemCount == 0) {
+            play(songs.first(), songs)
+            return
+        }
+        rememberOnlineMetadata(songs)
+        ctrl.addMediaItems(ctrl.currentMediaItemIndex + 1, songs.map { it.toMediaItem() })
+        savePlaybackState()
+        emit("Playing ${songs.size} songs next")
+    }
+
+    fun addListToQueue(songs: List<Song>) {
+        if (songs.isEmpty()) {
+            emit("No tracks to add")
+            return
+        }
+        val ctrl = controller ?: return
+        if (ctrl.mediaItemCount == 0) {
+            play(songs.first(), songs)
+            return
+        }
+        rememberOnlineMetadata(songs)
+        ctrl.addMediaItems(songs.map { it.toMediaItem() })
+        savePlaybackState()
+        emit("Added ${songs.size} songs to queue")
+    }
+
+    fun enqueueOnlineCollection(item: OnlineItem, next: Boolean) {
+        if (item.kind != OnlineKind.ALBUM && item.kind != OnlineKind.PLAYLIST) return
+        emit("Loading \"${item.title}\"…")
+        viewModelScope.launch {
+            val tracks = runCatching {
+                withContext(Dispatchers.IO) { online.browse(item) }
+                    .map { it.toSong() }
+                    .distinctBy { it.id }
+            }.getOrElse {
+                emit("Couldn't load \"${item.title}\"")
+                return@launch
+            }
+            if (next) playNextList(tracks) else addListToQueue(tracks)
+        }
+    }
+
     fun toggleFav(song: Song) {
         if (song.remote != null) {
             rememberOnlineMetadata(listOf(song))

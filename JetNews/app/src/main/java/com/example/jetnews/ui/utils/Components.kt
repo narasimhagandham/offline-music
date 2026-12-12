@@ -35,7 +35,6 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Equalizer
@@ -357,6 +356,7 @@ fun GroupGrid(
             modifier = Modifier.fillMaxSize()
         ) {
             items(groups, key = { it.first }) { (name, list) ->
+                var menu by remember { mutableStateOf(false) }
                 Column(
                     Modifier.clickable { selected = name },
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -375,22 +375,58 @@ fun GroupGrid(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text(name, maxLines = 1, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-                    Text(
-                        "${list.size} songs",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(name, maxLines = 1, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${list.size} songs",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Box {
+                            IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.MoreVert, "More", modifier = Modifier.size(18.dp))
+                            }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Play next") },
+                                    onClick = { menu = false; actions.onPlayNextAll(list) }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Add to queue") },
+                                    onClick = { menu = false; actions.onAddAllToQueue(list) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
     } else {
         BackHandler { selected = null }
+        var headerMenu by remember { mutableStateOf(false) }
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { selected = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 Text(selected.orEmpty(), Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.titleMedium)
+                Box {
+                    IconButton(onClick = { headerMenu = true }) { Icon(Icons.Default.MoreVert, "More") }
+                    DropdownMenu(expanded = headerMenu, onDismissRequest = { headerMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Play next") },
+                            onClick = { headerMenu = false; actions.onPlayNextAll(selectedSongs) }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Add to queue") },
+                            onClick = { headerMenu = false; actions.onAddAllToQueue(selectedSongs) }
+                        )
+                    }
+                }
             }
             Box(Modifier.weight(1f)) {
                 SongList(
@@ -444,16 +480,34 @@ fun PlaylistList(
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
                 items(playlists, key = { it.id }) { pl ->
-                    val count = pl.songIds.count { it in songsById }
+                    val plSongs = pl.songIds.mapNotNull { songsById[it] }
+                    var menu by remember { mutableStateOf(false) }
                     ListItem(
                         modifier = Modifier.clickable { selectedId = pl.id },
                         leadingContent = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
                         headlineContent = { Text(pl.name, maxLines = 1) },
-                        supportingContent = { Text("$count songs") },
+                        supportingContent = { Text("${plSongs.size} songs") },
                         trailingContent = {
-                            Row {
-                                IconButton(onClick = { renaming = pl }) { Icon(Icons.Default.Edit, "Rename playlist") }
-                                IconButton(onClick = { onDelete(pl.id) }) { Icon(Icons.Default.Delete, "Delete playlist") }
+                            Box {
+                                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Play next") },
+                                        onClick = { menu = false; actions.onPlayNextAll(plSongs) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Add to queue") },
+                                        onClick = { menu = false; actions.onAddAllToQueue(plSongs) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Rename") },
+                                        onClick = { menu = false; renaming = pl }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete") },
+                                        onClick = { menu = false; onDelete(pl.id) }
+                                    )
+                                }
                             }
                         }
                     )
@@ -463,11 +517,25 @@ fun PlaylistList(
     } else {
         BackHandler { selectedId = null }
         val list = playlist.songIds.mapNotNull { songsById[it] }
+        var headerMenu by remember { mutableStateOf(false) }
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { selectedId = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 Text(playlist.name, Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.titleMedium)
                 IconButton(onClick = { renaming = playlist }) { Icon(Icons.Default.Edit, "Rename") }
+                Box {
+                    IconButton(onClick = { headerMenu = true }) { Icon(Icons.Default.MoreVert, "More") }
+                    DropdownMenu(expanded = headerMenu, onDismissRequest = { headerMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Play next") },
+                            onClick = { headerMenu = false; actions.onPlayNextAll(list) }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Add to queue") },
+                            onClick = { headerMenu = false; actions.onAddAllToQueue(list) }
+                        )
+                    }
+                }
             }
             Box(Modifier.weight(1f)) {
                 SongList(

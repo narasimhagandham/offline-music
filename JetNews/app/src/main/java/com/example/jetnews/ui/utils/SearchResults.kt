@@ -10,8 +10,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,6 +48,7 @@ fun SearchResults(
     actions: SongActions,
     onPlay: (Song, List<Song>) -> Unit,
     onOpen: (OnlineItem) -> Unit,
+    onEnqueueCollection: (OnlineItem, Boolean) -> Unit,
     extraMenu: (Song) -> (@Composable (dismiss: () -> Unit) -> Unit)
 ) {
     var selected by remember { mutableStateOf<ResultGroup?>(null) }
@@ -115,7 +122,7 @@ fun SearchResults(
                         current = s.id == currentId,
                         isPlaying = isPlaying,
                         actions = actions,
-                        onClick = { onPlay(s, songs) },
+                        onClick = { onPlay(s, if (group == ResultGroup.VIDEOS) listOf(s) else songs) },
                         downloadState = downloads[s.id],
                         extraMenu = extraMenu(s)
                     )
@@ -123,6 +130,8 @@ fun SearchResults(
             } else {
                 items(shown.size, key = { "c_${group.name}_${shown[it].source}_${shown[it].key}" }) { i ->
                     val it = shown[i]
+                    var menu by remember { mutableStateOf(false) }
+                    val isCollection = it.kind == OnlineKind.ALBUM || it.kind == OnlineKind.PLAYLIST
                     ListItem(
                         modifier = Modifier.clickable { onOpen(it) },
                         leadingContent = {
@@ -132,6 +141,25 @@ fun SearchResults(
                         supportingContent = {
                             val extra = if (it.count > 0) " • ${it.count} tracks" else ""
                             Text("${it.subtitle}$extra • ${it.source.label}", maxLines = 1)
+                        },
+                        trailingContent = if (isCollection) {
+                            {
+                                Box {
+                                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
+                                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text("Play next") },
+                                            onClick = { menu = false; onEnqueueCollection(it, true) }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Add to queue") },
+                                            onClick = { menu = false; onEnqueueCollection(it, false) }
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            null
                         }
                     )
                 }
