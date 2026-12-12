@@ -66,7 +66,8 @@ data class SavedQueue(
     val ids: List<Long>,
     val index: Int,
     val position: Long,
-    val onlineSongs: List<Song> = emptyList()
+    val onlineSongs: List<Song> = emptyList(),
+    val fromFollowing: Boolean = false
 )
 
 enum class SortOrder(val label: String) {
@@ -371,11 +372,18 @@ class MusicStore(context: Context) {
         prefs.edit().putString("recents", ids.joinToString(",")).apply()
     }
 
-    fun saveQueue(ids: List<Long>, index: Int, position: Long, onlineSongs: List<Song> = emptyList()) {
+    fun saveQueue(
+        ids: List<Long>,
+        index: Int,
+        position: Long,
+        onlineSongs: List<Song> = emptyList(),
+        fromFollowing: Boolean = false
+    ) {
         prefs.edit()
             .putString("queue_ids", ids.joinToString(","))
             .putInt("queue_index", index)
             .putLong("queue_position", position)
+            .putBoolean("queue_from_following", fromFollowing)
             .apply()
         saveOnlineFavorites(onlineSongs.distinctBy { it.id }, "queue_online_songs")
     }
@@ -385,6 +393,7 @@ class MusicStore(context: Context) {
             .remove("queue_ids")
             .remove("queue_index")
             .remove("queue_position")
+            .remove("queue_from_following")
             .remove("queue_online_songs")
             .apply()
     }
@@ -393,7 +402,13 @@ class MusicStore(context: Context) {
         val ids = prefs.getString("queue_ids", "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }
         if (ids.isEmpty()) return null
         val online = loadOnlineFavorites("queue_online_songs")
-        return SavedQueue(ids, prefs.getInt("queue_index", 0), prefs.getLong("queue_position", 0L), online)
+        return SavedQueue(
+            ids,
+            prefs.getInt("queue_index", 0),
+            prefs.getLong("queue_position", 0L),
+            online,
+            prefs.getBoolean("queue_from_following", false)
+        )
     }
 
     fun saveShuffle(enabled: Boolean) {

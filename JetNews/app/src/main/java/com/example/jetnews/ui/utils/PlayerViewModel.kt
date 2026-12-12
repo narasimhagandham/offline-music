@@ -133,6 +133,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var activeAudioLang by mutableStateOf(settings.preferredAudioLanguage)
         private set
+    var playingFromFollowing by mutableStateOf(false)
+        private set
 
     // Navigation shortcut for "Go to Album"
     var pendingAlbumSelection by mutableStateOf<String?>(null)
@@ -318,6 +320,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         ctrl.shuffleModeEnabled = shuffle
         ctrl.repeatMode = repeatMode
         ctrl.prepare()
+        playingFromFollowing = saved.fromFollowing
         currentId = items[idx].mediaId.toLongOrNull()
         position = saved.position.coerceAtLeast(0L)
         queueVersion++
@@ -332,7 +335,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val id = item.mediaId.toLongOrNull() ?: return@mapNotNull null
             (onlineSongs[id] ?: item.toSongFallback())?.takeIf { it.remote != null }
         }
-        store.saveQueue(ids, c.currentMediaItemIndex, c.currentPosition.coerceAtLeast(0L), onlineInQueue)
+        store.saveQueue(ids, c.currentMediaItemIndex, c.currentPosition.coerceAtLeast(0L), onlineInQueue, playingFromFollowing)
     }
 
     fun updateSearchQuery(newQuery: String) {
@@ -485,11 +488,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun play(song: Song, queue: List<Song>) {
+        playInternal(song, queue, fromFollowing = false)
+    }
+
+    fun playFromFollowing(song: Song, queue: List<Song>) {
+        playInternal(song, queue, fromFollowing = true)
+    }
+
+    private fun playInternal(song: Song, queue: List<Song>, fromFollowing: Boolean) {
         val ctrl = controller ?: return
         val list = if (queue.isEmpty()) listOf(song) else queue
         rememberOnlineMetadata(list + song)
         val startIndex = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
         val items = list.map { it.toMediaItem() }
+        playingFromFollowing = fromFollowing
         ctrl.setMediaItems(items, startIndex, 0L)
         ctrl.prepare()
         ctrl.play()
@@ -502,7 +514,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun shuffleAll(list: List<Song>) {
         if (list.isEmpty()) return
         val shuffled = list.shuffled()
-        play(shuffled.first(), shuffled)
+        playInternal(shuffled.first(), shuffled, fromFollowing = false)
+    }
+
+    fun shuffleFromFollowing(list: List<Song>) {
+        if (list.isEmpty()) return
+        val shuffled = list.shuffled()
+        playInternal(shuffled.first(), shuffled, fromFollowing = true)
     }
 
     fun openOnline(item: OnlineItem) {
@@ -659,6 +677,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearQueue() {
         controller?.clearMediaItems()
+        playingFromFollowing = false
         currentId = null
         position = 0L
         store.clearQueue()

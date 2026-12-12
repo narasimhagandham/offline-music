@@ -239,45 +239,7 @@ fun SongRow(
                     if (song.artist.isNotBlank()) Text("Artist: ${song.artist}")
                     if (song.album.isNotBlank()) Text("Album: ${song.album}")
                     if (song.duration > 0) Text("Duration: ${formatTime(song.duration)}")
-                    if (isYtTrack) {
-                    Box {
-                        Row(
-                            Modifier.clickable { langMenu = true }.padding(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Language, "Audio language", tint = accent)
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                if (activeAudioLang == "original") "ORIG" else activeAudioLang.uppercase(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = accent,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        DropdownMenu(expanded = langMenu, onDismissRequest = { langMenu = false }) {
-                            val options = if (availableAudioTracks.isNotEmpty()) {
-                                availableAudioTracks.map { it.code to it.label }
-                            } else {
-                                AUDIO_LANGUAGE_OPTIONS
-                            }
-                            options.forEach { (code, label) ->
-                                DropdownMenuItem(
-                                    text = { Text(label) },
-                                    leadingIcon = {
-                                        if (activeAudioLang.equals(code, ignoreCase = true)) {
-                                            Icon(Icons.Default.Check, null)
-                                        }
-                                    },
-                                    onClick = {
-                                        langMenu = false
-                                        onSelectAudioLanguage(code)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-                if (song.remote != null) {
+                    if (song.remote != null) {
                         val src = OnlineSource.entries.firstOrNull { it.name == song.remote }?.label ?: song.remote
                         Text("Source: $src")
                         Text("Uploaded: $uploaded")
@@ -629,6 +591,7 @@ fun NowPlayingSheet(
     downloadState: DownloadState?,
     availableAudioTracks: List<AudioTrackOption>,
     activeAudioLang: String,
+    showSeek10s: Boolean,
     onRequestLyrics: () -> Unit,
     onRequestAudioTracks: () -> Unit,
     onSelectAudioLanguage: (String) -> Unit,
@@ -789,21 +752,23 @@ fun NowPlayingSheet(
                     )
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(onClick = { onSeek((position - 10_000L).coerceAtLeast(0L)) }) {
-                    Icon(Icons.Default.Replay10, "Rewind 10 seconds", Modifier.size(22.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("-10s")
-                }
-                Spacer(Modifier.width(24.dp))
-                TextButton(onClick = { onSeek((position + 10_000L).coerceAtMost(duration)) }) {
-                    Text("+10s")
-                    Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Default.Forward10, "Forward 10 seconds", Modifier.size(22.dp))
+            if (showSeek10s) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { onSeek((position - 10_000L).coerceAtLeast(0L)) }) {
+                        Icon(Icons.Default.Replay10, "Rewind 10 seconds", Modifier.size(22.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("-10s")
+                    }
+                    Spacer(Modifier.width(24.dp))
+                    TextButton(onClick = { onSeek((position + 10_000L).coerceAtMost(duration)) }) {
+                        Text("+10s")
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Default.Forward10, "Forward 10 seconds", Modifier.size(22.dp))
+                    }
                 }
             }
             Row(

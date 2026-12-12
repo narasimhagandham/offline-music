@@ -669,8 +669,8 @@ fun MusicContent(
                                 onSelectAudioLanguage = { lang -> vm.selectAudioLanguage(lang, currentSong) },
                                 onLoadChannel = { ch, force -> vm.loadFollowingChannel(ch, force) },
                                 onRefreshAll = { vm.refreshFollowingAll() },
-                                onPlay = vm::play,
-                                onShuffle = vm::shuffleAll,
+                                onPlay = vm::playFromFollowing,
+                                onShuffle = vm::shuffleFromFollowing,
                                 onUnfollow = { ch ->
                                     vm.updateSettings(
                                         settings.copy(followedChannels = settings.followedChannels.filterNot { it.url == ch.url })
@@ -758,8 +758,8 @@ fun MusicContent(
                                 isPlaying = isPlaying,
                                 actions = actions,
                                 downloads = downloads,
-                                onPlay = vm::play,
-                                onShuffle = vm::shuffleAll,
+                                onPlay = vm::playFromFollowing,
+                                onShuffle = vm::shuffleFromFollowing,
                                 onCreate = { vm.showNewPlaylist = true },
                                 onRename = vm::renamePlaylist,
                                 onDelete = vm::deletePlaylist,
@@ -793,6 +793,7 @@ fun MusicContent(
             downloadState = downloads[currentSong.id],
             availableAudioTracks = vm.availableAudioTracks,
             activeAudioLang = vm.activeAudioLang,
+            showSeek10s = vm.playingFromFollowing,
             onRequestLyrics = { vm.loadLyrics(currentSong) },
             onRequestAudioTracks = { vm.loadAudioTracks(currentSong) },
             onSelectAudioLanguage = { lang -> vm.selectAudioLanguage(lang, currentSong) },
