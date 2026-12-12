@@ -1,4 +1,4 @@
-package com.example.jetnews
+package com.example.offlinemusic
 
 import android.app.Application
 import android.graphics.Bitmap
@@ -15,13 +15,13 @@ import coil.fetch.FetchResult
 import coil.fetch.Fetcher
 import coil.key.Keyer
 import coil.request.Options
-import com.example.jetnews.ui.BeatsDownloadManager
-import com.example.jetnews.ui.LocalSongArt
-import com.example.jetnews.ui.LyricsRepository
-import com.example.jetnews.ui.MusicRepository
-import com.example.jetnews.ui.MusicStore
-import com.example.jetnews.ui.OnlineMusicRepository
-import com.example.jetnews.ui.SettingsStore
+import com.example.offlinemusic.ui.BeatsDownloadManager
+import com.example.offlinemusic.ui.LocalSongArt
+import com.example.offlinemusic.ui.LyricsRepository
+import com.example.offlinemusic.ui.MusicRepository
+import com.example.offlinemusic.ui.MusicStore
+import com.example.offlinemusic.ui.OnlineMusicRepository
+import com.example.offlinemusic.ui.SettingsStore
 
 class BeatsApplication : Application(), ImageLoaderFactory {
     val settingsStore: SettingsStore by lazy { SettingsStore(this) }

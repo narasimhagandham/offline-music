@@ -1,6 +1,6 @@
-package com.example.jetnews
+package com.example.offlinemusic
 
-import com.example.jetnews.ui.LrcParser
+import com.example.offlinemusic.ui.LrcParser
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

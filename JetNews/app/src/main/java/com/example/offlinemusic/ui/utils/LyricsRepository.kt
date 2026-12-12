@@ -1,5 +1,6 @@
-package com.example.jetnews.ui
+package com.example.offlinemusic.ui
 
+import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -95,7 +96,39 @@ class LyricsRepository(private val context: Context) {
 
     @Suppress("DEPRECATION")
     private fun readSidecarLrc(song: Song): LyricsData? {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return runCatching {
+                val resolver = context.contentResolver
+                var displayName = ""
+                var relPath = ""
+                resolver.query(
+                    song.uri,
+                    arrayOf(MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.RELATIVE_PATH),
+                    null,
+                    null,
+                    null
+                )?.use { c ->
+                    if (c.moveToFirst()) {
+                        displayName = c.getString(0).orEmpty()
+                        relPath = c.getString(1).orEmpty()
+                    }
+                }
+                if (displayName.isBlank()) return null
+                val lrcName = displayName.substringBeforeLast('.') + ".lrc"
+                val filesUri = MediaStore.Files.getContentUri("external")
+                val lrcId = resolver.query(
+                    filesUri,
+                    arrayOf(MediaStore.Files.FileColumns._ID),
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+                    arrayOf(lrcName, relPath),
+                    null
+                )?.use { c -> if (c.moveToFirst()) c.getLong(0) else null } ?: return null
+                val content = resolver.openInputStream(ContentUris.withAppendedId(filesUri, lrcId))
+                    ?.bufferedReader()?.use { it.readText() } ?: return null
+                val parsed = LrcParser.parse(content)
+                if (parsed.isNotEmpty()) LyricsData(synced = parsed, source = "Local .lrc") else LyricsData(plain = content, source = "Local .lrc")
+            }.getOrNull()
+        }
         return runCatching {
             val path = context.contentResolver.query(
                 song.uri,

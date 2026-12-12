@@ -1,4 +1,4 @@
-package com.example.jetnews.ui
+package com.example.offlinemusic.ui
 
 import android.app.Application
 import android.content.ComponentName
@@ -18,7 +18,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import com.example.jetnews.BeatsApplication
+import com.example.offlinemusic.BeatsApplication
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +33,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-enum class AppScreen { MAIN, SETTINGS, EQUALIZER, QUEUE }
+enum class AppScreen { MAIN, SETTINGS, EQUALIZER, QUEUE, DOWNLOADS }
+
+enum class FavoriteFilter(val label: String) { ALL("All"), OFFLINE("Offline"), ONLINE("Online") }
 
 enum class AppTab(val label: String) {
     DISCOVER("Discover"),
@@ -63,6 +65,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val downloadManager = app.downloadManager
 
     val downloads: StateFlow<Map<Long, DownloadState>> = downloadManager.states
+    val downloadEntries: StateFlow<Map<Long, DownloadEntry>> = downloadManager.entries
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
@@ -91,6 +94,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var recents by mutableStateOf(store.loadRecents())
         private set
+    var recentSearches by mutableStateOf(store.loadRecentSearches())
+        private set
 
     var screen by mutableStateOf(AppScreen.MAIN)
     var tab by mutableStateOf(AppTab.DISCOVER)
@@ -112,6 +117,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     var sort by mutableStateOf(settings.defaultSort)
     var songFilter by mutableStateOf(SongFilter.ALL)
+    var favoriteFilter by mutableStateOf(FavoriteFilter.ALL)
 
     // Discover cache so switching tabs is instant
     var discoverCache by mutableStateOf<Map<DiscoverKey, List<Song>>>(emptyMap())
@@ -330,16 +336,48 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateSearchQuery(newQuery: String) {
         query = newQuery
-        triggerSearchIfNeeded()
+        triggerSearchIfNeeded(debounceMs = 500L)
+    }
+
+    fun submitSearchNow() {
+        val q = query.trim()
+        if (q.length >= 2) {
+            recordSearch(q)
+            triggerSearchIfNeeded(debounceMs = 0L)
+        }
+    }
+
+    fun applyRecentSearch(q: String) {
+        query = q
+        recordSearch(q)
+        triggerSearchIfNeeded(debounceMs = 0L)
+    }
+
+    fun removeRecentSearch(q: String) {
+        recentSearches = recentSearches.filterNot { it.equals(q, ignoreCase = true) }
+        store.saveRecentSearches(recentSearches)
+    }
+
+    fun clearRecentSearches() {
+        recentSearches = emptyList()
+        store.saveRecentSearches(emptyList())
+    }
+
+    private fun recordSearch(q: String) {
+        recentSearches = (listOf(q) + recentSearches.filterNot { it.equals(q, ignoreCase = true) }).take(10)
+        store.saveRecentSearches(recentSearches)
     }
 
     fun setSearchOpenState(open: Boolean) {
-        if (!open) query = ""
+        if (!open) {
+            query = ""
+            browse = null
+        }
         searchOpen = open
-        triggerSearchIfNeeded()
+        triggerSearchIfNeeded(debounceMs = 500L)
     }
 
-    private fun triggerSearchIfNeeded() {
+    private fun triggerSearchIfNeeded(debounceMs: Long) {
         searchJob?.cancel()
         val q = query.trim()
         if (!searchOpen || q.length < 2) {
@@ -349,7 +387,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         searchJob = viewModelScope.launch {
-            delay(500)
+            if (debounceMs > 0L) delay(debounceMs)
             onlineResults = emptyMap()
             onlineErrors = emptyList()
             onlineLoading = true
@@ -370,6 +408,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
             onlineLoading = false
         }
+    }
+
+    fun openChannelFromFollowing(channel: FollowedChannel) {
+        openOnline(
+            OnlineItem(
+                source = OnlineSource.YouTube,
+                kind = OnlineKind.CHANNEL,
+                key = channel.url,
+                title = channel.name,
+                subtitle = "",
+                thumbnail = channel.thumbnail
+            )
+        )
     }
 
     fun loadDiscover(mode: DiscoverMode, language: String?, force: Boolean = false) {
@@ -604,7 +655,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         emit("Added ${songs.size} songs to queue")
     }
 
-    fun enqueueOnlineCollection(item: OnlineItem, next: Boolean) {
+    fun handleCollectionAction(item: OnlineItem, action: CollectionAction) {
         if (item.kind != OnlineKind.ALBUM && item.kind != OnlineKind.PLAYLIST) return
         emit("Loading \"${item.title}\"…")
         viewModelScope.launch {
@@ -616,8 +667,51 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 emit("Couldn't load \"${item.title}\"")
                 return@launch
             }
-            if (next) playNextList(tracks) else addListToQueue(tracks)
+            when (action) {
+                CollectionAction.PLAY_NOW -> if (tracks.isNotEmpty()) play(tracks.first(), tracks) else emit("No tracks found")
+                CollectionAction.PLAY_NEXT -> playNextList(tracks)
+                CollectionAction.ADD_TO_QUEUE -> addListToQueue(tracks)
+            }
         }
+    }
+
+    fun exportAllBackupJson(): String {
+        val catalogForPlaylists = (onlineCatalog + onlineFavs + onlineHistory + onlineSongs.values).distinctBy { it.id }
+        return exportSettingsJson(
+            settings = settings,
+            fx = AudioFx.settings,
+            favoriteIds = favorites,
+            onlineFavorites = onlineFavs,
+            playlists = playlists,
+            onlineCatalog = catalogForPlaylists
+        )
+    }
+
+    fun importAllBackupJson(raw: String): Boolean {
+        val backup = importSettingsJson(raw) ?: return false
+        updateSettings(backup.settings)
+        backup.fx?.let { fx ->
+            AudioFx.update(fx)
+            AudioFx.persist()
+        }
+        backup.favoriteIds?.let { ids ->
+            favorites = ids
+            store.saveFavorites(ids)
+        }
+        backup.onlineFavorites?.let { list ->
+            onlineFavs = list
+            store.saveOnlineFavorites(list)
+        }
+        backup.playlists?.let { list ->
+            updatePlaylists(list)
+        }
+        backup.onlineCatalog?.let { list ->
+            val merged = (onlineCatalog + list).distinctBy { it.id }.takeLast(500)
+            onlineCatalog = merged
+            onlineSongs = onlineSongs + list.associateBy { it.id }
+            store.saveOnlineCatalog(merged)
+        }
+        return true
     }
 
     fun toggleFav(song: Song) {
@@ -663,6 +757,32 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         updatePlaylists(playlists.map { if (it.id == playlistId) it.copy(songIds = it.songIds - songId) else it })
     }
 
+    fun movePlaylistSong(playlistId: String, fromIndex: Int, toIndex: Int) {
+        updatePlaylists(
+            playlists.map { pl ->
+                if (pl.id != playlistId) {
+                    pl
+                } else if (fromIndex !in pl.songIds.indices || toIndex !in pl.songIds.indices) {
+                    pl
+                } else {
+                    val mutable = pl.songIds.toMutableList()
+                    val moved = mutable.removeAt(fromIndex)
+                    mutable.add(toIndex, moved)
+                    pl.copy(songIds = mutable)
+                }
+            }
+        )
+    }
+
+    fun cancelDownload(songId: Long) {
+        downloadManager.cancel(songId)
+        emit("Download cancelled")
+    }
+
+    fun clearFinishedDownloads() {
+        downloadManager.clearFinished()
+    }
+
     fun deletePlaylist(id: String) {
         updatePlaylists(playlists.filterNot { it.id == id })
     }
@@ -696,6 +816,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         currentId = null
         position = 0L
         store.clearQueue()
+    }
+
+    fun shuffleQueue() {
+        val ctrl = controller ?: return
+        val count = ctrl.mediaItemCount
+        if (count <= 1) return
+        val currentIdx = ctrl.currentMediaItemIndex.coerceIn(0, count - 1)
+        val currentItem = ctrl.getMediaItemAt(currentIdx)
+        val others = (0 until count).filter { it != currentIdx }.map { ctrl.getMediaItemAt(it) }.shuffled()
+        val pos = ctrl.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = ctrl.isPlaying || ctrl.playWhenReady
+        ctrl.setMediaItems(listOf(currentItem) + others, 0, pos)
+        ctrl.prepare()
+        if (wasPlaying) ctrl.play()
+        emit("Queue shuffled")
     }
 
     fun downloadSong(song: Song) {

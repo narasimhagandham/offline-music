@@ -1,7 +1,8 @@
-package com.example.jetnews.ui
+package com.example.offlinemusic.ui
 
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,6 +73,7 @@ fun FollowingTab(
     onRefreshAll: () -> Unit,
     onPlay: (Song, List<Song>) -> Unit,
     onShuffle: (List<Song>) -> Unit,
+    onOpenChannel: (FollowedChannel) -> Unit,
     onUnfollow: (FollowedChannel) -> Unit,
     extraMenu: (Song) -> (@Composable (dismiss: () -> Unit) -> Unit)
 ) {
@@ -111,7 +113,10 @@ fun FollowingTab(
 
                 Column(Modifier.fillMaxWidth()) {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenChannel(ch) }
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         ArtThumb(
@@ -128,6 +133,9 @@ fun FollowingTab(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        TextButton(onClick = { onOpenChannel(ch) }) {
+                            Text("See all")
+                        }
                         if (tracks.isNotEmpty()) {
                             IconButton(onClick = { onShuffle(tracks) }) {
                                 Icon(Icons.Default.Shuffle, "Shuffle ${ch.name}")
@@ -299,6 +307,10 @@ private fun FollowingVideoCard(
                             Icon(Icons.Default.MoreVert, "More", modifier = Modifier.size(18.dp))
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Play now") },
+                                onClick = { menu = false; onPlay() }
+                            )
                             DropdownMenuItem(
                                 text = { Text("Play next") },
                                 onClick = { menu = false; actions.onPlayNext(song) }

@@ -1,7 +1,9 @@
-package com.example.jetnews.glance
+package com.example.offlinemusic.glance
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
@@ -26,19 +28,20 @@ import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
+import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
-import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
-import com.example.jetnews.R
-import com.example.jetnews.ui.MainActivity
-import com.example.jetnews.ui.MusicPlaybackService
+import com.example.offlinemusic.R
+import com.example.offlinemusic.ui.MainActivity
+import com.example.offlinemusic.ui.MusicPlaybackService
+import java.io.File
 
 data class WidgetPlaybackState(
     val title: String,
@@ -92,15 +95,21 @@ class BeatsGlanceWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val state = WidgetStateStore.load(context)
+        val artBitmap = if (state.hasTrack) {
+            val f = File(context.cacheDir, MusicPlaybackService.WIDGET_ART_FILE)
+            if (f.exists()) runCatching { BitmapFactory.decodeFile(f.absolutePath) }.getOrNull() else null
+        } else {
+            null
+        }
         provideContent {
             GlanceTheme {
-                BeatsWidgetContent(state)
+                BeatsWidgetContent(state, artBitmap)
             }
         }
     }
 
     @Composable
-    private fun BeatsWidgetContent(state: WidgetPlaybackState) {
+    private fun BeatsWidgetContent(state: WidgetPlaybackState, artBitmap: Bitmap?) {
         Row(
             modifier = GlanceModifier
                 .fillMaxSize()
@@ -117,12 +126,21 @@ class BeatsGlanceWidget : GlanceAppWidget() {
                     .cornerRadius(12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Image(
-                    provider = ImageProvider(R.drawable.ic_widget_music),
-                    contentDescription = "Beats",
-                    colorFilter = ColorFilter.tint(GlanceTheme.colors.onPrimaryContainer),
-                    modifier = GlanceModifier.size(24.dp)
-                )
+                if (artBitmap != null) {
+                    Image(
+                        provider = ImageProvider(artBitmap),
+                        contentDescription = "Album art",
+                        contentScale = ContentScale.Crop,
+                        modifier = GlanceModifier.fillMaxSize().cornerRadius(12.dp)
+                    )
+                } else {
+                    Image(
+                        provider = ImageProvider(R.drawable.ic_widget_music),
+                        contentDescription = "Beats",
+                        colorFilter = ColorFilter.tint(GlanceTheme.colors.onPrimaryContainer),
+                        modifier = GlanceModifier.size(24.dp)
+                    )
+                }
             }
             Spacer(GlanceModifier.width(12.dp))
             Column(modifier = GlanceModifier.defaultWeight()) {

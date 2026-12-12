@@ -1,4 +1,4 @@
-package com.example.jetnews.ui
+package com.example.offlinemusic.ui
 
 import android.Manifest
 import android.app.Activity
@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -46,8 +48,10 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
@@ -96,19 +100,20 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+    private val vm: PlayerViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleNotificationIntent(intent)
         setContent {
             val ctx = LocalContext.current
-            val vm: PlayerViewModel = viewModel()
             val settings = vm.settings
             val systemDark = isSystemInDarkTheme()
             val dark = when (settings.theme) {
@@ -121,6 +126,20 @@ class MainActivity : ComponentActivity() {
                     MusicAppScreen(vm)
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(MusicPlaybackService.EXTRA_OPEN_PLAYER, false) == true) {
+            intent.removeExtra(MusicPlaybackService.EXTRA_OPEN_PLAYER)
+            vm.screen = AppScreen.MAIN
+            vm.showFullPlayer = true
         }
     }
 }
@@ -212,6 +231,7 @@ fun MusicContent(
     val ctx = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val downloads by vm.downloads.collectAsState()
+    val downloadEntries by vm.downloadEntries.collectAsState()
 
     var pendingDeleteLegacy by remember { mutableStateOf<Song?>(null) }
     val deleteLauncher = rememberLauncherForActivityResult(
@@ -347,6 +367,7 @@ fun MusicContent(
                 null
             },
             onDeleteLocal = { requestDeleteSong(it) },
+            onPlayNowAll = { if (it.isNotEmpty()) vm.play(it.first(), it) },
             onPlayNextAll = { vm.playNextList(it) },
             onAddAllToQueue = { vm.addListToQueue(it) }
         )
@@ -404,7 +425,7 @@ fun MusicContent(
     }
 
     BackHandler(enabled = vm.screen != AppScreen.MAIN) { vm.screen = AppScreen.MAIN }
-    BackHandler(enabled = vm.screen == AppScreen.MAIN && vm.searchOpen && vm.browse != null) { vm.browse = null }
+    BackHandler(enabled = vm.screen == AppScreen.MAIN && vm.browse != null) { vm.browse = null }
     BackHandler(enabled = vm.screen == AppScreen.MAIN && vm.searchOpen && vm.browse == null) {
         vm.setSearchOpenState(false)
     }
@@ -414,21 +435,33 @@ fun MusicContent(
             settings = settings,
             folders = folders,
             onChange = { vm.updateSettings(it) },
+            onExportBackup = { vm.exportAllBackupJson() },
+            onImportBackup = { vm.importAllBackupJson(it) },
             onBack = { vm.screen = AppScreen.MAIN }
         )
 
         AppScreen.EQUALIZER -> EqualizerScreen(onBack = { vm.screen = AppScreen.MAIN })
+
+        AppScreen.DOWNLOADS -> DownloadsScreen(
+            entries = downloadEntries.values.toList(),
+            onCancel = { vm.cancelDownload(it) },
+            onRetry = { vm.downloadSong(it) },
+            onClearFinished = { vm.clearFinishedDownloads() },
+            onBack = { vm.screen = AppScreen.MAIN }
+        )
 
         AppScreen.QUEUE -> {
             val items = remember(vm.queueVersion, vm.controller) {
                 vm.controller?.let { c ->
                     (0 until c.mediaItemCount).map { i ->
                         val m = c.getMediaItemAt(i)
+                        val dur = m.toSongFallback()?.duration ?: 0L
                         QueueItem(
                             m.mediaId,
                             m.mediaMetadata.title?.toString().orEmpty(),
                             m.mediaMetadata.artist?.toString().orEmpty(),
-                            m.mediaMetadata.artworkUri
+                            m.mediaMetadata.artworkUri,
+                            dur
                         )
                     }
                 } ?: emptyList()
@@ -447,6 +480,7 @@ fun MusicContent(
                 },
                 onRemove = { vm.controller?.removeMediaItem(it) },
                 onMove = { from, to -> vm.controller?.moveMediaItem(from, to) },
+                onShuffle = { vm.shuffleQueue() },
                 onClear = { vm.clearQueue() },
                 onBack = { vm.screen = AppScreen.MAIN }
             )
@@ -464,6 +498,7 @@ fun MusicContent(
                                 placeholder = { Text("Search YouTube, YouTube Music, JioSaavn & device") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { vm.submitSearchNow() }),
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = TextFieldDefaults.colors(
                                     focusedContainerColor = Color.Transparent,
@@ -514,6 +549,12 @@ fun MusicContent(
                                     text = { Text("Queue") },
                                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
                                     onClick = { moreMenu = false; vm.screen = AppScreen.QUEUE }
+                                )
+                                val activeDl = downloadEntries.values.count { it.state is DownloadState.Running }
+                                DropdownMenuItem(
+                                    text = { Text(if (activeDl > 0) "Downloads ($activeDl)" else "Downloads") },
+                                    leadingIcon = { Icon(Icons.Default.Download, null) },
+                                    onClick = { moreMenu = false; vm.screen = AppScreen.DOWNLOADS }
                                 )
                                 if (hasAudioPermission && settings.offlineSongs) {
                                     DropdownMenuItem(
@@ -578,76 +619,126 @@ fun MusicContent(
             }
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
-                if (vm.searchOpen && vm.query.isNotBlank()) {
-                    val opened = vm.browse
-                    if (opened != null) {
-                        Column(Modifier.fillMaxSize()) {
-                            Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { vm.browse = null }) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                                }
-                                Text(
-                                    "${opened.title} • ${opened.source.label}",
-                                    Modifier.weight(1f),
-                                    maxLines = 1,
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                if (opened.kind == OnlineKind.CHANNEL) {
-                                    val following = settings.followedChannels.any { it.url == opened.key }
-                                    TextButton(onClick = {
-                                        val list = if (following) {
-                                            settings.followedChannels.filterNot { it.url == opened.key }
-                                        } else {
-                                            settings.followedChannels +
-                                                FollowedChannel(opened.key, opened.title, opened.thumbnail)
-                                        }
-                                        vm.updateSettings(settings.copy(followedChannels = list))
-                                        vm.emit(if (following) "Unfollowed ${opened.title}" else "Following ${opened.title}")
-                                    }) { Text(if (following) "Following" else "Follow") }
-                                } else if (vm.browseTracks.isNotEmpty()) {
-                                    var browseMenu by remember { mutableStateOf(false) }
-                                    Box {
-                                        IconButton(onClick = { browseMenu = true }) {
-                                            Icon(Icons.Default.MoreVert, "More")
-                                        }
-                                        DropdownMenu(expanded = browseMenu, onDismissRequest = { browseMenu = false }) {
-                                            DropdownMenuItem(
-                                                text = { Text("Play next") },
-                                                onClick = {
-                                                    browseMenu = false
-                                                    vm.playNextList(vm.browseTracks)
+                val opened = vm.browse
+                if (opened != null) {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { vm.browse = null }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                            }
+                            Text(
+                                "${opened.title} • ${opened.source.label}",
+                                Modifier.weight(1f),
+                                maxLines = 1,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            if (opened.kind == OnlineKind.CHANNEL) {
+                                val following = settings.followedChannels.any { it.url == opened.key }
+                                TextButton(onClick = {
+                                    val list = if (following) {
+                                        settings.followedChannels.filterNot { it.url == opened.key }
+                                    } else {
+                                        settings.followedChannels +
+                                            FollowedChannel(opened.key, opened.title, opened.thumbnail)
+                                    }
+                                    vm.updateSettings(settings.copy(followedChannels = list))
+                                    vm.emit(if (following) "Unfollowed ${opened.title}" else "Following ${opened.title}")
+                                }) { Text(if (following) "Following" else "Follow") }
+                            } else if (vm.browseTracks.isNotEmpty()) {
+                                var browseMenu by remember { mutableStateOf(false) }
+                                Box {
+                                    IconButton(onClick = { browseMenu = true }) {
+                                        Icon(Icons.Default.MoreVert, "More")
+                                    }
+                                    DropdownMenu(expanded = browseMenu, onDismissRequest = { browseMenu = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text("Play now") },
+                                            onClick = {
+                                                browseMenu = false
+                                                if (vm.browseTracks.isNotEmpty()) {
+                                                    vm.play(vm.browseTracks.first(), vm.browseTracks)
                                                 }
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("Add to queue") },
-                                                onClick = {
-                                                    browseMenu = false
-                                                    vm.addListToQueue(vm.browseTracks)
-                                                }
-                                            )
-                                        }
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Play next") },
+                                            onClick = {
+                                                browseMenu = false
+                                                vm.playNextList(vm.browseTracks)
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Add to queue") },
+                                            onClick = {
+                                                browseMenu = false
+                                                vm.addListToQueue(vm.browseTracks)
+                                            }
+                                        )
                                     }
                                 }
                             }
-                            Box(Modifier.weight(1f)) {
-                                val browseSongs = vm.browseTracks.map { it.copy(isFavorite = it.id in onlineFavIds) }
-                                SongList(
-                                    songs = browseSongs,
-                                    currentId = currentId,
-                                    isPlaying = isPlaying,
-                                    actions = actions,
-                                    downloads = downloads,
-                                    onPlay = { s ->
-                                        if (opened.kind == OnlineKind.CHANNEL) {
-                                            vm.play(s, listOf(s))
-                                        } else {
-                                            vm.play(s, browseSongs)
-                                        }
-                                    },
-                                    onShuffle = { vm.shuffleAll(browseSongs) },
-                                    emptyText = if (vm.browseLoading) "Loading…" else "Nothing found",
-                                    extraMenu = downloadMenu
-                                )
+                        }
+                        Box(Modifier.weight(1f)) {
+                            val browseSongs = vm.browseTracks.map { it.copy(isFavorite = it.id in onlineFavIds) }
+                            SongList(
+                                songs = browseSongs,
+                                currentId = currentId,
+                                isPlaying = isPlaying,
+                                actions = actions,
+                                downloads = downloads,
+                                onPlay = { s ->
+                                    if (opened.kind == OnlineKind.CHANNEL) {
+                                        if (vm.tab == AppTab.FOLLOWING) vm.playFromFollowing(s, listOf(s)) else vm.play(s, listOf(s))
+                                    } else {
+                                        vm.play(s, browseSongs)
+                                    }
+                                },
+                                onShuffle = { vm.shuffleAll(browseSongs) },
+                                emptyText = if (vm.browseLoading) "Loading…" else "Nothing found",
+                                extraMenu = downloadMenu
+                            )
+                        }
+                    }
+                } else if (vm.searchOpen) {
+                    if (vm.query.trim().length < 2) {
+                        Column(Modifier.fillMaxSize()) {
+                            if (vm.recentSearches.isEmpty()) {
+                                Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        "Type at least 2 characters to search YouTube, JioSaavn, or your device",
+                                        textAlign = TextAlign.Center,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        "Recent searches",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    TextButton(onClick = { vm.clearRecentSearches() }) {
+                                        Text("Clear")
+                                    }
+                                }
+                                LazyColumn(Modifier.fillMaxSize()) {
+                                    items(vm.recentSearches, key = { it }) { recent ->
+                                        ListItem(
+                                            modifier = Modifier.clickable { vm.applyRecentSearch(recent) },
+                                            leadingContent = { Icon(Icons.Default.History, null) },
+                                            headlineContent = { Text(recent, maxLines = 1) },
+                                            trailingContent = {
+                                                IconButton(onClick = { vm.removeRecentSearch(recent) }) {
+                                                    Icon(Icons.Default.Close, "Remove")
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -663,7 +754,7 @@ fun MusicContent(
                             actions = actions,
                             onPlay = vm::play,
                             onOpen = vm::openOnline,
-                            onEnqueueCollection = vm::enqueueOnlineCollection,
+                            onCollectionAction = vm::handleCollectionAction,
                             extraMenu = downloadMenu
                         )
                     }
@@ -703,6 +794,7 @@ fun MusicContent(
                                 onRefreshAll = { vm.refreshFollowingAll() },
                                 onPlay = vm::playFromFollowing,
                                 onShuffle = vm::shuffleFromFollowing,
+                                onOpenChannel = { ch -> vm.openChannelFromFollowing(ch) },
                                 onUnfollow = { ch ->
                                     vm.updateSettings(
                                         settings.copy(followedChannels = settings.followedChannels.filterNot { it.url == ch.url })
@@ -769,7 +861,11 @@ fun MusicContent(
                             }
 
                             AppTab.FAVORITES -> {
-                                val favs = library.filter { it.isFavorite } + onlineFavs
+                                val favs = when (vm.favoriteFilter) {
+                                    FavoriteFilter.ALL -> library.filter { it.isFavorite } + onlineFavs
+                                    FavoriteFilter.OFFLINE -> library.filter { it.isFavorite }
+                                    FavoriteFilter.ONLINE -> onlineFavs
+                                }
                                 SongList(
                                     songs = favs,
                                     currentId = currentId,
@@ -779,6 +875,20 @@ fun MusicContent(
                                     onPlay = { vm.play(it, favs) },
                                     onShuffle = { vm.shuffleAll(favs) },
                                     emptyText = "Tap the heart on a song to add favorites",
+                                    header = {
+                                        Row(
+                                            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            FavoriteFilter.entries.forEach { f ->
+                                                FilterChip(
+                                                    selected = vm.favoriteFilter == f,
+                                                    onClick = { vm.favoriteFilter = f },
+                                                    label = { Text(f.label) }
+                                                )
+                                            }
+                                        }
+                                    },
                                     extraMenu = downloadMenu
                                 )
                             }
@@ -790,12 +900,13 @@ fun MusicContent(
                                 isPlaying = isPlaying,
                                 actions = actions,
                                 downloads = downloads,
-                                onPlay = vm::playFromFollowing,
-                                onShuffle = vm::shuffleFromFollowing,
+                                onPlay = vm::play,
+                                onShuffle = vm::shuffleAll,
                                 onCreate = { vm.showNewPlaylist = true },
                                 onRename = vm::renamePlaylist,
                                 onDelete = vm::deletePlaylist,
                                 onRemoveSong = { pid, song -> vm.removeSongFromPlaylist(pid, song.id) },
+                                onMoveSong = { pid, from, to -> vm.movePlaylistSong(pid, from, to) },
                                 extraMenu = downloadMenu
                             )
                         }

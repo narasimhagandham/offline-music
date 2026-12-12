@@ -1,4 +1,4 @@
-package com.example.jetnews.glance
+package com.example.offlinemusic.glance
 
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver

@@ -1,4 +1,4 @@
-package com.example.jetnews.ui
+package com.example.offlinemusic.ui
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement

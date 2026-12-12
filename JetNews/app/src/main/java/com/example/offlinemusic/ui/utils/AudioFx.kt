@@ -1,4 +1,4 @@
-package com.example.jetnews.ui
+package com.example.offlinemusic.ui
 
 import android.content.Context
 import android.media.audiofx.BassBoost

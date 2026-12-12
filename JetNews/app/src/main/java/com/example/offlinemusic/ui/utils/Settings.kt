@@ -1,6 +1,7 @@
-package com.example.jetnews.ui
+package com.example.offlinemusic.ui
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
@@ -48,6 +49,7 @@ data class AppSettings(
     val hiddenFolders: Set<String> = emptySet(),
     val defaultSort: SortOrder = SortOrder.TITLE,
     val resumeOnLaunch: Boolean = true,
+    val skipSilence: Boolean = false,
     val lowPower: Boolean = false,
     val reduceAnimations: Boolean = false,
     val offlineSongs: Boolean = true,
@@ -73,7 +75,14 @@ val MUSIC_LANGUAGES = listOf(
 
 data class FollowedChannel(val url: String, val name: String, val thumbnail: String?)
 
-data class ImportedSettingsBackup(val settings: AppSettings, val fx: FxSettings?)
+data class ImportedSettingsBackup(
+    val settings: AppSettings,
+    val fx: FxSettings?,
+    val favoriteIds: Set<Long>? = null,
+    val onlineFavorites: List<Song>? = null,
+    val playlists: List<Playlist>? = null,
+    val onlineCatalog: List<Song>? = null
+)
 
 private fun encodeChannelsJsonArray(list: List<FollowedChannel>): JSONArray = JSONArray().also { arr ->
     list.forEach {
@@ -91,15 +100,67 @@ private fun decodeChannelsJsonArray(arr: JSONArray?): List<FollowedChannel> = ru
     }
 }.getOrDefault(emptyList())
 
+private fun encodeOnlineSongsJsonArray(songs: List<Song>): JSONArray = JSONArray().also { arr ->
+    songs.distinctBy { it.id }.forEach { s ->
+        if (s.remote == null || s.remoteKey.isBlank()) return@forEach
+        arr.put(
+            JSONObject()
+                .put("remote", s.remote)
+                .put("key", s.remoteKey)
+                .put("title", s.title)
+                .put("artist", s.artist)
+                .put("duration", s.duration)
+                .put("art", s.artUri.toString())
+                .put("published", s.published)
+                .put("publishedText", s.publishedText)
+                .put("url", s.remoteUrl.orEmpty())
+        )
+    }
+}
+
+private fun decodeOnlineSongsJsonArray(arr: JSONArray?, isFavorite: Boolean): List<Song> {
+    if (arr == null) return emptyList()
+    return (0 until arr.length()).mapNotNull { i ->
+        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+        val remote = o.optString("remote")
+        val songKey = o.optString("key")
+        val source = OnlineSource.entries.firstOrNull { it.name == remote } ?: return@mapNotNull null
+        if (songKey.isBlank()) return@mapNotNull null
+        val art = o.optString("art")
+        Song(
+            id = onlineSongId(source, songKey),
+            title = o.optString("title"),
+            artist = o.optString("artist"),
+            album = source.label,
+            duration = o.optLong("duration"),
+            uri = Uri.EMPTY,
+            artUri = if (art.isBlank()) Uri.EMPTY else Uri.parse(art),
+            published = o.optLong("published"),
+            publishedText = o.optString("publishedText"),
+            remote = remote,
+            remoteKey = songKey,
+            remoteUrl = o.optString("url").takeIf { it.isNotBlank() },
+            isFavorite = isFavorite
+        )
+    }
+}
+
 private fun encodeChannels(list: List<FollowedChannel>): String = encodeChannelsJsonArray(list).toString()
 
 private fun decodeChannels(raw: String?): List<FollowedChannel> = runCatching {
     decodeChannelsJsonArray(JSONArray(raw ?: "[]"))
 }.getOrDefault(emptyList())
 
-fun exportSettingsJson(settings: AppSettings, fx: FxSettings): String {
+fun exportSettingsJson(
+    settings: AppSettings,
+    fx: FxSettings,
+    favoriteIds: Set<Long> = emptySet(),
+    onlineFavorites: List<Song> = emptyList(),
+    playlists: List<Playlist> = emptyList(),
+    onlineCatalog: List<Song> = emptyList()
+): String {
     val root = JSONObject()
-    root.put("version", 1)
+    root.put("version", 2)
     root.put(
         "settings",
         JSONObject()
@@ -109,6 +170,7 @@ fun exportSettingsJson(settings: AppSettings, fx: FxSettings): String {
             .put("hiddenFolders", JSONArray(settings.hiddenFolders.toList()))
             .put("defaultSort", settings.defaultSort.name)
             .put("resumeOnLaunch", settings.resumeOnLaunch)
+            .put("skipSilence", settings.skipSilence)
             .put("lowPower", settings.lowPower)
             .put("reduceAnimations", settings.reduceAnimations)
             .put("offlineSongs", settings.offlineSongs)
@@ -127,6 +189,17 @@ fun exportSettingsJson(settings: AppSettings, fx: FxSettings): String {
             .put("loudnessGainMb", fx.loudnessGainMb)
             .put("preset", fx.preset)
     )
+    root.put("favorites", JSONArray(favoriteIds.toList()))
+    root.put("onlineFavorites", encodeOnlineSongsJsonArray(onlineFavorites))
+    root.put(
+        "playlists",
+        JSONArray().also { arr ->
+            playlists.forEach { p ->
+                arr.put(JSONObject().put("id", p.id).put("name", p.name).put("songs", JSONArray(p.songIds)))
+            }
+        }
+    )
+    root.put("onlineCatalog", encodeOnlineSongsJsonArray(onlineCatalog + onlineFavorites))
     return root.toString(2)
 }
 
@@ -148,6 +221,7 @@ fun importSettingsJson(raw: String): ImportedSettingsBackup? = runCatching {
         defaultSort = runCatching { SortOrder.valueOf(sObj.optString("defaultSort", d.defaultSort.name)) }
             .getOrDefault(d.defaultSort),
         resumeOnLaunch = sObj.optBoolean("resumeOnLaunch", d.resumeOnLaunch),
+        skipSilence = sObj.optBoolean("skipSilence", d.skipSilence),
         lowPower = sObj.optBoolean("lowPower", d.lowPower),
         reduceAnimations = sObj.optBoolean("reduceAnimations", d.reduceAnimations),
         offlineSongs = sObj.optBoolean("offlineSongs", d.offlineSongs),
@@ -172,7 +246,31 @@ fun importSettingsJson(raw: String): ImportedSettingsBackup? = runCatching {
             preset = f.optString("preset", "Flat").ifBlank { "Flat" }
         )
     }
-    ImportedSettingsBackup(importedSettings, importedFx)
+
+    val favoriteIds = root.optJSONArray("favorites")?.let { arr ->
+        (0 until arr.length()).map { arr.getLong(it) }.toSet()
+    }
+    val onlineFavs = root.optJSONArray("onlineFavorites")?.let { decodeOnlineSongsJsonArray(it, isFavorite = true) }
+    val playlists = root.optJSONArray("playlists")?.let { arr ->
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val id = o.optString("id")
+            val name = o.optString("name")
+            if (id.isBlank() || name.isBlank()) return@mapNotNull null
+            val idsArr = o.optJSONArray("songs") ?: JSONArray()
+            Playlist(id, name, (0 until idsArr.length()).map { idsArr.getLong(it) })
+        }
+    }
+    val onlineCatalog = root.optJSONArray("onlineCatalog")?.let { decodeOnlineSongsJsonArray(it, isFavorite = false) }
+
+    ImportedSettingsBackup(
+        settings = importedSettings,
+        fx = importedFx,
+        favoriteIds = favoriteIds,
+        onlineFavorites = onlineFavs,
+        playlists = playlists,
+        onlineCatalog = onlineCatalog
+    )
 }.getOrNull()
 
 class SettingsStore(context: Context) {
@@ -189,6 +287,7 @@ class SettingsStore(context: Context) {
             defaultSort = runCatching { SortOrder.valueOf(prefs.getString("sort", null).orEmpty()) }
                 .getOrDefault(d.defaultSort),
             resumeOnLaunch = prefs.getBoolean("resume", d.resumeOnLaunch),
+            skipSilence = prefs.getBoolean("skip_silence", d.skipSilence),
             lowPower = prefs.getBoolean("low_power", d.lowPower),
             reduceAnimations = prefs.getBoolean("reduce_animations", d.reduceAnimations),
             offlineSongs = prefs.getBoolean("offline_songs", d.offlineSongs),
@@ -209,6 +308,7 @@ class SettingsStore(context: Context) {
             .putStringSet("hidden_folders", s.hiddenFolders)
             .putString("sort", s.defaultSort.name)
             .putBoolean("resume", s.resumeOnLaunch)
+            .putBoolean("skip_silence", s.skipSilence)
             .putBoolean("low_power", s.lowPower)
             .putBoolean("reduce_animations", s.reduceAnimations)
             .putBoolean("offline_songs", s.offlineSongs)

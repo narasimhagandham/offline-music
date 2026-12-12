@@ -1,8 +1,11 @@
-package com.example.jetnews.ui
+package com.example.offlinemusic.ui
 
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.glance.appwidget.updateAll
@@ -19,21 +22,28 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import com.example.jetnews.BeatsApplication
-import com.example.jetnews.glance.BeatsGlanceWidget
-import com.example.jetnews.glance.WidgetStateStore
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import com.example.offlinemusic.BeatsApplication
+import com.example.offlinemusic.glance.BeatsGlanceWidget
+import com.example.offlinemusic.glance.WidgetStateStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 
 // --- BACKGROUND NOTIFICATION & LOCKSCREEN SERVICE ---
 class MusicPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var retriedMediaId: String? = null
+    private var lastArtMediaId: String? = null
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -42,8 +52,8 @@ class MusicPlaybackService : MediaSessionService() {
         val onlineRepo = app.onlineRepository
         val settingsStore = app.settingsStore
 
+        // Let ExoPlayer use its default User-Agent so mobile/web googlevideo.com streams play without 403 mismatches
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(ONLINE_USER_AGENT)
             .setAllowCrossProtocolRedirects(true)
         val upstreamFactory = DefaultDataSource.Factory(this, httpFactory)
         val resolvingFactory = ResolvingDataSource.Factory(upstreamFactory) { dataSpec ->
@@ -76,6 +86,16 @@ class MusicPlaybackService : MediaSessionService() {
             // Keeps the CPU awake only while playing so the screen can stay off
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .build()
+        player.skipSilenceEnabled = settingsStore.load().skipSilence
+
+        val prefs = getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == "skip_silence") {
+                player.skipSilenceEnabled = settingsStore.load().skipSilence
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        prefsListener = listener
 
         AudioFx.attach(applicationContext, player.audioSessionId)
         player.addListener(object : Player.Listener {
@@ -88,22 +108,36 @@ class MusicPlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                retriedMediaId = null
                 syncWidget(player)
             }
 
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    retriedMediaId = null
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
-                val uri = player.currentMediaItem?.localConfiguration?.uri ?: return
+                val item = player.currentMediaItem ?: return
+                val uri = item.localConfiguration?.uri ?: return
                 if (uri.scheme == RESOLVE_SCHEME && uri.host == RESOLVE_HOST) {
                     onlineRepo.evictStreamCache(
                         uri.getQueryParameter("source"),
                         uri.getQueryParameter("key")
                     )
+                    if (retriedMediaId != item.mediaId) {
+                        retriedMediaId = item.mediaId
+                        player.prepare()
+                        player.play()
+                    }
                 }
             }
         })
 
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_PLAYER, true)
         }
         val pendingIntent = PendingIntent.getActivity(
             this,
@@ -169,15 +203,44 @@ class MusicPlaybackService : MediaSessionService() {
         val item = player.currentMediaItem
         val title = item?.mediaMetadata?.title?.toString().orEmpty()
         val artist = item?.mediaMetadata?.artist?.toString().orEmpty()
+        val song = item?.toSongFallback()
+        val artModel = song?.artworkModel()
+        val mediaId = item?.mediaId
+        val playing = player.isPlaying
         WidgetStateStore.save(
             context = applicationContext,
             title = title,
             artist = artist,
-            isPlaying = player.isPlaying,
+            isPlaying = playing,
             hasTrack = item != null
         )
         serviceScope.launch {
+            if (item == null) {
+                lastArtMediaId = null
+                withContext(Dispatchers.IO) { File(cacheDir, WIDGET_ART_FILE).delete() }
+            } else if (mediaId != lastArtMediaId && artModel != null) {
+                lastArtMediaId = mediaId
+                withContext(Dispatchers.IO) { writeWidgetArt(artModel) }
+            }
             runCatching { BeatsGlanceWidget().updateAll(applicationContext) }
+        }
+    }
+
+    private suspend fun writeWidgetArt(model: Any) {
+        val artFile = File(cacheDir, WIDGET_ART_FILE)
+        val req = ImageRequest.Builder(applicationContext)
+            .data(model)
+            .size(160)
+            .allowHardware(false)
+            .build()
+        val res = runCatching { applicationContext.imageLoader.execute(req) }.getOrNull()
+        val bmp = (res as? SuccessResult)?.drawable?.let { it as? BitmapDrawable }?.bitmap
+        if (bmp != null) {
+            runCatching {
+                artFile.outputStream().use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 85, out) }
+            }
+        } else {
+            artFile.delete()
         }
     }
 
@@ -190,6 +253,10 @@ class MusicPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        prefsListener?.let {
+            getSharedPreferences("app_settings", Context.MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(it)
+        }
+        prefsListener = null
         serviceScope.cancel()
         AudioFx.release()
         mediaSession?.run {
@@ -201,12 +268,10 @@ class MusicPlaybackService : MediaSessionService() {
     }
 
     companion object {
-        const val ACTION_TOGGLE = "com.example.jetnews.ACTION_WIDGET_TOGGLE"
-        const val ACTION_NEXT = "com.example.jetnews.ACTION_WIDGET_NEXT"
-        const val ACTION_PREV = "com.example.jetnews.ACTION_WIDGET_PREV"
-
-        fun triggerWidgetSync(context: Context, title: String, artist: String, isPlaying: Boolean, hasTrack: Boolean) {
-            WidgetStateStore.save(context, title, artist, isPlaying, hasTrack)
-        }
+        const val WIDGET_ART_FILE = "widget_art.jpg"
+        const val EXTRA_OPEN_PLAYER = "com.example.offlinemusic.OPEN_PLAYER"
+        const val ACTION_TOGGLE = "com.example.offlinemusic.ACTION_WIDGET_TOGGLE"
+        const val ACTION_NEXT = "com.example.offlinemusic.ACTION_WIDGET_NEXT"
+        const val ACTION_PREV = "com.example.offlinemusic.ACTION_WIDGET_PREV"
     }
 }

@@ -1,6 +1,8 @@
-package com.example.jetnews.ui
+package com.example.offlinemusic.ui
 
+import android.graphics.drawable.BitmapDrawable
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -87,13 +89,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
+import androidx.palette.graphics.Palette
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 fun formatTime(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)
@@ -181,6 +192,10 @@ fun SongRow(
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Play now") },
+                            onClick = { menu = false; onClick() }
+                        )
                         DropdownMenuItem(
                             text = { Text("Play next") },
                             onClick = { menu = false; actions.onPlayNext(song) }
@@ -394,6 +409,10 @@ fun GroupGrid(
                             }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                 DropdownMenuItem(
+                                    text = { Text("Play now") },
+                                    onClick = { menu = false; actions.onPlayNowAll(list) }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Play next") },
                                     onClick = { menu = false; actions.onPlayNextAll(list) }
                                 )
@@ -417,6 +436,10 @@ fun GroupGrid(
                 Box {
                     IconButton(onClick = { headerMenu = true }) { Icon(Icons.Default.MoreVert, "More") }
                     DropdownMenu(expanded = headerMenu, onDismissRequest = { headerMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Play now") },
+                            onClick = { headerMenu = false; actions.onPlayNowAll(selectedSongs) }
+                        )
                         DropdownMenuItem(
                             text = { Text("Play next") },
                             onClick = { headerMenu = false; actions.onPlayNextAll(selectedSongs) }
@@ -457,6 +480,7 @@ fun PlaylistList(
     onRename: (String, String) -> Unit,
     onDelete: (String) -> Unit,
     onRemoveSong: (String, Song) -> Unit,
+    onMoveSong: (String, Int, Int) -> Unit = { _, _, _ -> },
     extraMenu: ((Song) -> (@Composable (dismiss: () -> Unit) -> Unit))? = null
 ) {
     var selectedId by remember { mutableStateOf<String?>(null) }
@@ -491,6 +515,10 @@ fun PlaylistList(
                             Box {
                                 IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
                                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Play now") },
+                                        onClick = { menu = false; actions.onPlayNowAll(plSongs) }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text("Play next") },
                                         onClick = { menu = false; actions.onPlayNextAll(plSongs) }
@@ -527,6 +555,10 @@ fun PlaylistList(
                     IconButton(onClick = { headerMenu = true }) { Icon(Icons.Default.MoreVert, "More") }
                     DropdownMenu(expanded = headerMenu, onDismissRequest = { headerMenu = false }) {
                         DropdownMenuItem(
+                            text = { Text("Play now") },
+                            onClick = { headerMenu = false; actions.onPlayNowAll(list) }
+                        )
+                        DropdownMenuItem(
                             text = { Text("Play next") },
                             onClick = { headerMenu = false; actions.onPlayNextAll(list) }
                         )
@@ -549,6 +581,26 @@ fun PlaylistList(
                     emptyText = "This playlist is empty",
                     extraMenu = { song ->
                         { dismiss ->
+                            val visIdx = list.indexOfFirst { it.id == song.id }
+                            val rawIdx = playlist.songIds.indexOf(song.id)
+                            if (visIdx > 0 && rawIdx >= 0) {
+                                val prevRawIdx = playlist.songIds.indexOf(list[visIdx - 1].id)
+                                if (prevRawIdx >= 0) {
+                                    DropdownMenuItem(
+                                        text = { Text("Move up") },
+                                        onClick = { dismiss(); onMoveSong(playlist.id, rawIdx, prevRawIdx) }
+                                    )
+                                }
+                            }
+                            if (visIdx in 0 until list.lastIndex && rawIdx >= 0) {
+                                val nextRawIdx = playlist.songIds.indexOf(list[visIdx + 1].id)
+                                if (nextRawIdx >= 0) {
+                                    DropdownMenuItem(
+                                        text = { Text("Move down") },
+                                        onClick = { dismiss(); onMoveSong(playlist.id, rawIdx, nextRawIdx) }
+                                    )
+                                }
+                            }
                             DropdownMenuItem(
                                 text = { Text("Remove from playlist") },
                                 onClick = { dismiss(); onRemoveSong(playlist.id, song) }
@@ -679,6 +731,31 @@ fun NowPlayingSheet(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val isYtTrack = song.remote == OnlineSource.YouTube.name || song.remote == OnlineSource.YouTubeMusic.name
 
+    val ctx = LocalContext.current
+    val baseBg = MaterialTheme.colorScheme.surfaceContainerLow
+    var extractedColor by remember(song.id) { mutableStateOf<Color?>(null) }
+
+    LaunchedEffect(song.id, settings.lowPower) {
+        if (settings.lowPower) {
+            extractedColor = null
+            return@LaunchedEffect
+        }
+        val art = song.artworkModel()
+        val colorInt = withContext(Dispatchers.IO) {
+            val req = ImageRequest.Builder(ctx)
+                .data(art)
+                .size(160)
+                .allowHardware(false)
+                .build()
+            val res = runCatching { ctx.imageLoader.execute(req) }.getOrNull()
+            val bmp = (res as? SuccessResult)?.drawable?.let { it as? BitmapDrawable }?.bitmap ?: return@withContext null
+            val palette = Palette.from(bmp).generate()
+            palette.getDarkMutedColor(palette.getMutedColor(palette.getDominantColor(0)))
+        }
+        extractedColor = colorInt?.takeIf { it != 0 }?.let { Color(it).copy(alpha = 0.45f) }
+    }
+    val topTint by animateColorAsState(targetValue = extractedColor ?: baseBg, label = "PlayerTint")
+
     LaunchedEffect(song.id) {
         if (isYtTrack) onRequestAudioTracks()
     }
@@ -691,11 +768,15 @@ fun NowPlayingSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         shape = RoundedCornerShape(topStart = 40.dp, topEnd = 40.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        containerColor = baseBg
     ) {
         Column(
-            Modifier.fillMaxSize().navigationBarsPadding()
-                .padding(horizontal = 24.dp).padding(bottom = 16.dp),
+            Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(topTint, baseBg)))
+                .navigationBarsPadding()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (showLyrics) {
@@ -805,12 +886,12 @@ fun NowPlayingSheet(
                     IconButton(
                         onClick = onDownload,
                         enabled = downloadState !is DownloadState.Completed && downloadState !is DownloadState.Running,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(34.dp)
                     ) {
                         when (downloadState) {
                             is DownloadState.Running -> CircularProgressIndicator(
                                 progress = { downloadState.progress.coerceIn(0.05f, 1f) },
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp
                             )
                             is DownloadState.Completed -> Icon(Icons.Default.CheckCircle, "Downloaded", tint = accent)
@@ -818,16 +899,16 @@ fun NowPlayingSheet(
                         }
                     }
                 }
-                IconButton(onClick = onShuffle, modifier = Modifier.size(38.dp)) {
+                IconButton(onClick = onShuffle, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Default.Shuffle, "Shuffle", tint = if (shuffle) accent else muted)
                 }
-                IconButton(onClick = onPrev, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(30.dp))
+                IconButton(onClick = onPrev, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(36.dp))
                 }
                 FilledIconButton(
                     onClick = onToggle,
-                    modifier = Modifier.size(width = 72.dp, height = 64.dp),
-                    shape = if (isPlaying) RoundedCornerShape(22.dp) else CircleShape,
+                    modifier = Modifier.size(width = 96.dp, height = 72.dp),
+                    shape = if (isPlaying) RoundedCornerShape(24.dp) else CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -836,20 +917,20 @@ fun NowPlayingSheet(
                     Icon(
                         if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         if (isPlaying) "Pause" else "Play",
-                        Modifier.size(34.dp)
+                        Modifier.size(36.dp)
                     )
                 }
-                IconButton(onClick = onNext, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Default.SkipNext, "Next", Modifier.size(30.dp))
+                IconButton(onClick = onNext, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Default.SkipNext, "Next", Modifier.size(36.dp))
                 }
-                IconButton(onClick = onRepeat, modifier = Modifier.size(38.dp)) {
+                IconButton(onClick = onRepeat, modifier = Modifier.size(34.dp)) {
                     Icon(
                         if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                         "Repeat",
                         tint = if (repeatMode == Player.REPEAT_MODE_OFF) muted else accent
                     )
                 }
-                IconButton(onClick = onQueue, modifier = Modifier.size(38.dp)) {
+                IconButton(onClick = onQueue, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = muted)
                 }
             }

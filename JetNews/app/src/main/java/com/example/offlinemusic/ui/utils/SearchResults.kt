@@ -1,4 +1,4 @@
-package com.example.jetnews.ui
+package com.example.offlinemusic.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -30,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
+enum class CollectionAction { PLAY_NOW, PLAY_NEXT, ADD_TO_QUEUE }
+
 private enum class ResultGroup(val label: String) {
     SONGS("Songs"), VIDEOS("Videos"), ALBUMS("Albums"), PLAYLISTS("Playlists"), CHANNELS("Channels"), DEVICE("On device")
 }
@@ -48,7 +50,7 @@ fun SearchResults(
     actions: SongActions,
     onPlay: (Song, List<Song>) -> Unit,
     onOpen: (OnlineItem) -> Unit,
-    onEnqueueCollection: (OnlineItem, Boolean) -> Unit,
+    onCollectionAction: (OnlineItem, CollectionAction) -> Unit,
     extraMenu: (Song) -> (@Composable (dismiss: () -> Unit) -> Unit)
 ) {
     var selected by remember { mutableStateOf<ResultGroup?>(null) }
@@ -148,12 +150,16 @@ fun SearchResults(
                                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
                                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                                         DropdownMenuItem(
+                                            text = { Text("Play now") },
+                                            onClick = { menu = false; onCollectionAction(it, CollectionAction.PLAY_NOW) }
+                                        )
+                                        DropdownMenuItem(
                                             text = { Text("Play next") },
-                                            onClick = { menu = false; onEnqueueCollection(it, true) }
+                                            onClick = { menu = false; onCollectionAction(it, CollectionAction.PLAY_NEXT) }
                                         )
                                         DropdownMenuItem(
                                             text = { Text("Add to queue") },
-                                            onClick = { menu = false; onEnqueueCollection(it, false) }
+                                            onClick = { menu = false; onCollectionAction(it, CollectionAction.ADD_TO_QUEUE) }
                                         )
                                     }
                                 }

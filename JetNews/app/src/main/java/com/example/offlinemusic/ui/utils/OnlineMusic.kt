@@ -1,4 +1,4 @@
-package com.example.jetnews.ui
+package com.example.offlinemusic.ui
 
 import android.content.ContentUris
 import android.content.ContentValues
@@ -299,55 +299,61 @@ class OnlineMusicRepository(private val context: Context) {
         remoteUrl: String? = null,
         quality: AudioQuality = AudioQuality.MEDIUM,
         preferredLang: String = "en"
-    ): ResolvedStream? {
+    ): ResolvedStream? = resolveStreamCandidates(sourceName, key, remoteUrl, quality, preferredLang).firstOrNull()
+
+    private fun resolveStreamCandidates(
+        sourceName: String?,
+        key: String?,
+        remoteUrl: String? = null,
+        quality: AudioQuality = AudioQuality.MEDIUM,
+        preferredLang: String = "en"
+    ): List<ResolvedStream> {
         if (sourceName == OnlineSource.JioSaavn.name) {
             val url = remoteUrl?.takeIf { it.isNotBlank() }?.let { applySaavnQuality(it, quality) }
                 ?: key?.takeIf { it.isNotBlank() }?.let { fetchSaavnTrackUrl(it, quality) }
-            return url?.let { ResolvedStream(it, "m4a", "audio/mp4") }
+            return listOfNotNull(url?.let { ResolvedStream(it, "m4a", "audio/mp4") })
         }
-        val safeKey = key?.takeIf { it.isNotBlank() } ?: return null
+        val safeKey = key?.takeIf { it.isNotBlank() } ?: return emptyList()
         val usable = getCachedOrFetchAudioStreams(safeKey)
-        if (usable.isEmpty()) return null
+            .filter { it.deliveryMethod != DeliveryMethod.HLS && !it.content.contains(".m3u8", ignoreCase = true) }
+        if (usable.isEmpty()) return emptyList()
 
         val nonDescriptive = usable.filter { it.audioTrackType != AudioTrackType.DESCRIPTIVE }.ifEmpty { usable }
         val langMatched = selectLanguagePool(nonDescriptive, preferredLang)
 
         val progressive = langMatched.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
-        val pool = progressive.ifEmpty { langMatched }
-        val best = when (quality) {
-            AudioQuality.LOW -> pool
-                .sortedWith(compareBy<AudioStream> { it.averageBitrate }.thenByDescending { it.format?.suffix == "m4a" })
-                .firstOrNull()
-            AudioQuality.MEDIUM -> {
-                val capped = pool.filter { it.averageBitrate in 1..165 }
-                if (capped.isNotEmpty()) {
-                    capped.sortedWith(
-                        compareByDescending<AudioStream> { it.format?.suffix == "m4a" }
-                            .thenByDescending { it.averageBitrate }
-                    ).firstOrNull()
-                } else {
-                    pool.sortedWith(
-                        compareBy<AudioStream> { it.averageBitrate }
-                            .thenByDescending { it.format?.suffix == "m4a" }
-                    ).firstOrNull()
-                }
-            }
-            AudioQuality.HIGH -> pool
-                .sortedWith(
-                    compareByDescending<AudioStream> { it.format?.suffix == "m4a" }
-                        .thenByDescending { it.averageBitrate }
-                )
-                .firstOrNull()
-        } ?: return null
+        val dash = langMatched.filter { it.deliveryMethod != DeliveryMethod.PROGRESSIVE_HTTP }
+        val orderedPool = sortByQuality(progressive, quality) + sortByQuality(dash, quality)
+        val fallbackPool = sortByQuality(langMatched.filterNot { it in orderedPool }, quality)
 
-        val ext = best.format?.suffix?.lowercase()?.takeIf { it in setOf("m4a", "webm", "ogg", "mp3") } ?: "m4a"
-        val mime = when (ext) {
-            "webm" -> "audio/webm"
-            "ogg" -> "audio/ogg"
-            "mp3" -> "audio/mpeg"
-            else -> "audio/mp4"
+        return (orderedPool + fallbackPool).distinctBy { it.content }.map { best ->
+            val ext = best.format?.suffix?.lowercase()?.takeIf { it in setOf("m4a", "webm", "ogg", "mp3") } ?: "m4a"
+            val mime = when (ext) {
+                "webm" -> "audio/webm"
+                "ogg" -> "audio/ogg"
+                "mp3" -> "audio/mpeg"
+                else -> "audio/mp4"
+            }
+            ResolvedStream(best.content, ext, mime)
         }
-        return ResolvedStream(best.content, ext, mime)
+    }
+
+    private fun sortByQuality(pool: List<AudioStream>, quality: AudioQuality): List<AudioStream> = when (quality) {
+        AudioQuality.LOW -> pool.sortedWith(
+            compareBy<AudioStream> { it.averageBitrate }.thenByDescending { it.format?.suffix == "m4a" }
+        )
+        AudioQuality.MEDIUM -> {
+            val capped = pool.filter { it.averageBitrate in 1..165 }
+            val rest = pool.filterNot { it in capped }
+            capped.sortedWith(
+                compareByDescending<AudioStream> { it.format?.suffix == "m4a" }.thenByDescending { it.averageBitrate }
+            ) + rest.sortedWith(
+                compareBy<AudioStream> { it.averageBitrate }.thenByDescending { it.format?.suffix == "m4a" }
+            )
+        }
+        AudioQuality.HIGH -> pool.sortedWith(
+            compareByDescending<AudioStream> { it.format?.suffix == "m4a" }.thenByDescending { it.averageBitrate }
+        )
     }
 
     private fun selectLanguagePool(streams: List<AudioStream>, preferredLang: String): List<AudioStream> {
@@ -428,7 +434,7 @@ class OnlineMusicRepository(private val context: Context) {
     }
 
     private fun sanitizedFileBase(title: String): String =
-        title.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().take(80).ifEmpty { "track" }
+        title.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().trimEnd('.', ' ').take(80).ifEmpty { "track" }
 
     /** Verifies whether a tracked download still exists on the device (and wasn't deleted externally). */
     fun isRecordPresentOnDevice(record: DownloadedRecord): Boolean {
@@ -474,29 +480,50 @@ class OnlineMusicRepository(private val context: Context) {
         }.getOrNull()
     }
 
-    /** Saves the track directly into Music/ with progress updates. Blocking. */
+    /** Saves the track directly into Music/ with progress updates, retrying fallback streams if needed. Blocking. */
     fun downloadWithProgress(
         song: Song,
         quality: AudioQuality = AudioQuality.MEDIUM,
         preferredLang: String = "en",
+        isCancelled: () -> Boolean = { false },
         onProgress: (Float) -> Unit
     ): DownloadOutcome {
-        val stream = resolveStream(song.remote, song.remoteKey, song.remoteUrl, quality, preferredLang)
-            ?: return DownloadOutcome.Failed("Couldn't resolve audio stream")
         val baseName = sanitizedFileBase(song.title)
-        val fileName = "$baseName.${stream.extension}"
-
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            downloadMediaStoreQ(song, stream, fileName, onProgress)
-        } else {
-            downloadLegacy(song, stream, fileName, onProgress)
+        var lastError = "Couldn't resolve audio stream"
+        for (attempt in 0..1) {
+            if (isCancelled()) return DownloadOutcome.Failed("Cancelled")
+            if (attempt == 1 && song.remote != OnlineSource.JioSaavn.name) {
+                evictStreamCache(song.remote, song.remoteKey)
+            }
+            val candidates = resolveStreamCandidates(song.remote, song.remoteKey, song.remoteUrl, quality, preferredLang)
+                .sortedByDescending { it.extension == "m4a" }
+            if (candidates.isEmpty()) continue
+            for (stream in candidates) {
+                if (isCancelled()) return DownloadOutcome.Failed("Cancelled")
+                val fileName = "$baseName.${stream.extension}"
+                val outcome = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    downloadMediaStoreQ(song, stream, baseName, fileName, isCancelled, onProgress)
+                } else {
+                    downloadLegacy(song, stream, fileName, isCancelled, onProgress)
+                }
+                if (outcome is DownloadOutcome.Saved || outcome is DownloadOutcome.AlreadyExists) {
+                    return outcome
+                }
+                if (isCancelled()) return DownloadOutcome.Failed("Cancelled")
+                if (outcome is DownloadOutcome.Failed) {
+                    lastError = outcome.reason
+                }
+            }
         }
+        return DownloadOutcome.Failed(lastError)
     }
 
     private fun downloadMediaStoreQ(
         song: Song,
         stream: ResolvedStream,
+        baseName: String,
         fileName: String,
+        isCancelled: () -> Boolean,
         onProgress: (Float) -> Unit
     ): DownloadOutcome {
         val resolver = context.contentResolver
@@ -505,25 +532,34 @@ class OnlineMusicRepository(private val context: Context) {
             return DownloadOutcome.AlreadyExists("\"${song.title}\" is already in Music", rec)
         }
 
-        val values = ContentValues().apply {
-            put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
-            put(MediaStore.Audio.Media.MIME_TYPE, stream.mimeType)
-            put(MediaStore.Audio.Media.TITLE, song.title)
-            put(MediaStore.Audio.Media.ARTIST, song.artist)
-            put(MediaStore.Audio.Media.ALBUM, song.album)
-            put(MediaStore.Audio.Media.IS_MUSIC, 1)
-            put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC)
-            put(MediaStore.Audio.Media.IS_PENDING, 1)
+        fun insertEntry(name: String, collectionUri: Uri): Uri? {
+            val values = ContentValues().apply {
+                put(MediaStore.Audio.Media.DISPLAY_NAME, name)
+                put(MediaStore.Audio.Media.MIME_TYPE, stream.mimeType)
+                put(MediaStore.Audio.Media.TITLE, song.title)
+                put(MediaStore.Audio.Media.ARTIST, song.artist)
+                put(MediaStore.Audio.Media.ALBUM, song.album)
+                put(MediaStore.Audio.Media.IS_MUSIC, 1)
+                put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC)
+                put(MediaStore.Audio.Media.IS_PENDING, 1)
+            }
+            return runCatching { resolver.insert(collectionUri, values) }.getOrNull()
         }
-        val target = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
-            ?: return DownloadOutcome.Failed("Couldn't create MediaStore entry")
+
+        val uniqueName = "${baseName}_${System.currentTimeMillis() % 10000}.${stream.extension}"
+        var finalName = fileName
+        val target = insertEntry(fileName, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
+            ?: insertEntry(uniqueName, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)?.also { finalName = uniqueName }
+            ?: insertEntry(fileName, MediaStore.Files.getContentUri("external"))?.also { finalName = fileName }
+            ?: return DownloadOutcome.Failed("Couldn't create MediaStore entry for $fileName")
 
         return try {
             streamToOutput(stream.url, onProgress) { input, contentLength ->
                 resolver.openOutputStream(target)?.use { out ->
-                    copyWithProgress(input, out, contentLength, onProgress)
+                    copyWithProgress(input, out, contentLength, isCancelled, onProgress)
                 } ?: error("Cannot open output stream")
             }
+            if (isCancelled()) error("Cancelled")
             resolver.update(
                 target,
                 ContentValues().apply {
@@ -535,10 +571,10 @@ class OnlineMusicRepository(private val context: Context) {
             )
             val mediaId = ContentUris.parseId(target)
             downloadAndSaveArt(mediaId, song.artUri)
-            val record = DownloadedRecord(song.id, mediaId, fileName, target.toString())
-            DownloadOutcome.Saved("Saved to Music/$fileName", record)
+            val record = DownloadedRecord(song.id, mediaId, finalName, target.toString())
+            DownloadOutcome.Saved("Saved to Music/$finalName", record)
         } catch (e: Exception) {
-            resolver.delete(target, null, null)
+            runCatching { resolver.delete(target, null, null) }
             DownloadOutcome.Failed(e.message ?: "Download failed")
         }
     }
@@ -548,6 +584,7 @@ class OnlineMusicRepository(private val context: Context) {
         song: Song,
         stream: ResolvedStream,
         fileName: String,
+        isCancelled: () -> Boolean,
         onProgress: (Float) -> Unit
     ): DownloadOutcome {
         val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
@@ -561,9 +598,10 @@ class OnlineMusicRepository(private val context: Context) {
         return try {
             streamToOutput(stream.url, onProgress) { input, contentLength ->
                 outFile.outputStream().use { out ->
-                    copyWithProgress(input, out, contentLength, onProgress)
+                    copyWithProgress(input, out, contentLength, isCancelled, onProgress)
                 }
             }
+            if (isCancelled()) error("Cancelled")
             MediaScannerConnection.scanFile(context, arrayOf(outFile.absolutePath), arrayOf(stream.mimeType)) { _, scannedUri ->
                 val scannedId = scannedUri?.let { runCatching { ContentUris.parseId(it) }.getOrNull() }
                 if (scannedId != null) {
@@ -584,23 +622,47 @@ class OnlineMusicRepository(private val context: Context) {
         writer: (java.io.InputStream, Long) -> Unit
     ) {
         onProgress(0f)
-        http.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", ONLINE_USER_AGENT).build()).execute().use { r ->
-            if (!r.isSuccessful) error("HTTP ${r.code}")
-            val body = r.body ?: error("Empty response")
-            writer(body.byteStream(), body.contentLength())
+        val attempts = listOf(
+            okhttp3.Request.Builder().url(url).header("Range", "bytes=0-").build(),
+            okhttp3.Request.Builder().url(url).header("User-Agent", ONLINE_USER_AGENT).header("Range", "bytes=0-").build(),
+            okhttp3.Request.Builder().url(url).header("User-Agent", ONLINE_USER_AGENT).build()
+        )
+        var lastErr = "Download failed"
+        for (req in attempts) {
+            try {
+                http.newCall(req).execute().use { r ->
+                    if (!r.isSuccessful) {
+                        lastErr = "HTTP ${r.code}"
+                        return@use
+                    }
+                    val contentType = r.header("Content-Type").orEmpty().lowercase()
+                    if (contentType.startsWith("text/") || contentType.contains("mpegurl")) {
+                        lastErr = "Unsupported stream ($contentType)"
+                        return@use
+                    }
+                    val body = r.body ?: error("Empty response")
+                    writer(body.byteStream(), body.contentLength())
+                    return
+                }
+            } catch (e: Exception) {
+                lastErr = e.message ?: "Download failed"
+            }
         }
+        error(lastErr)
     }
 
     private fun copyWithProgress(
         input: java.io.InputStream,
         out: java.io.OutputStream,
         contentLength: Long,
+        isCancelled: () -> Boolean,
         onProgress: (Float) -> Unit
     ) {
         val buf = ByteArray(16 * 1024)
         var total = 0L
         var lastReport = 0f
         while (true) {
+            if (isCancelled() || Thread.currentThread().isInterrupted) error("Cancelled")
             val read = input.read(buf)
             if (read <= 0) break
             out.write(buf, 0, read)

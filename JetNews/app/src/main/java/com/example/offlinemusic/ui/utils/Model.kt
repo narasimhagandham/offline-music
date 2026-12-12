@@ -1,4 +1,4 @@
-package com.example.jetnews.ui
+package com.example.offlinemusic.ui
 
 import android.content.ContentUris
 import android.content.Context
@@ -60,7 +60,13 @@ data class DownloadedRecord(
 
 data class Playlist(val id: String, val name: String, val songIds: List<Long>)
 
-data class QueueItem(val mediaId: String, val title: String, val artist: String, val art: Uri?)
+data class QueueItem(
+    val mediaId: String,
+    val title: String,
+    val artist: String,
+    val art: Uri?,
+    val duration: Long = 0L
+)
 
 data class SavedQueue(
     val ids: List<Long>,
@@ -91,6 +97,7 @@ class SongActions(
     val onShare: (Song) -> Unit = {},
     val onGoToAlbum: ((String) -> Unit)? = null,
     val onDeleteLocal: ((Song) -> Unit)? = null,
+    val onPlayNowAll: (List<Song>) -> Unit = {},
     val onPlayNextAll: (List<Song>) -> Unit = {},
     val onAddAllToQueue: (List<Song>) -> Unit = {}
 )
@@ -424,4 +431,16 @@ class MusicStore(context: Context) {
     }
 
     fun loadRepeatMode(): Int = prefs.getInt("repeat_mode", Player.REPEAT_MODE_OFF)
+
+    fun loadRecentSearches(): List<String> {
+        val raw = prefs.getString("recent_searches", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveRecentSearches(queries: List<String>) {
+        prefs.edit().putString("recent_searches", JSONArray(queries.take(10)).toString()).apply()
+    }
 }
