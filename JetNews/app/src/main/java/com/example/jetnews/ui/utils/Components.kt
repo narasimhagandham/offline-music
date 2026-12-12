@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
@@ -237,7 +239,45 @@ fun SongRow(
                     if (song.artist.isNotBlank()) Text("Artist: ${song.artist}")
                     if (song.album.isNotBlank()) Text("Album: ${song.album}")
                     if (song.duration > 0) Text("Duration: ${formatTime(song.duration)}")
-                    if (song.remote != null) {
+                    if (isYtTrack) {
+                    Box {
+                        Row(
+                            Modifier.clickable { langMenu = true }.padding(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Language, "Audio language", tint = accent)
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                if (activeAudioLang == "original") "ORIG" else activeAudioLang.uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        DropdownMenu(expanded = langMenu, onDismissRequest = { langMenu = false }) {
+                            val options = if (availableAudioTracks.isNotEmpty()) {
+                                availableAudioTracks.map { it.code to it.label }
+                            } else {
+                                AUDIO_LANGUAGE_OPTIONS
+                            }
+                            options.forEach { (code, label) ->
+                                DropdownMenuItem(
+                                    text = { Text(label) },
+                                    leadingIcon = {
+                                        if (activeAudioLang.equals(code, ignoreCase = true)) {
+                                            Icon(Icons.Default.Check, null)
+                                        }
+                                    },
+                                    onClick = {
+                                        langMenu = false
+                                        onSelectAudioLanguage(code)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+                if (song.remote != null) {
                         val src = OnlineSource.entries.firstOrNull { it.name == song.remote }?.label ?: song.remote
                         Text("Source: $src")
                         Text("Uploaded: $uploaded")
@@ -587,7 +627,11 @@ fun NowPlayingSheet(
     sleepAfterTrack: Boolean,
     lyricsState: LyricsUiState,
     downloadState: DownloadState?,
+    availableAudioTracks: List<AudioTrackOption>,
+    activeAudioLang: String,
     onRequestLyrics: () -> Unit,
+    onRequestAudioTracks: () -> Unit,
+    onSelectAudioLanguage: (String) -> Unit,
     onDismiss: () -> Unit,
     onToggle: () -> Unit,
     onNext: () -> Unit,
@@ -604,6 +648,7 @@ fun NowPlayingSheet(
     onEqualizer: () -> Unit
 ) {
     var sleepMenu by remember { mutableStateOf(false) }
+    var langMenu by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf<Float?>(null) }
     var showLyrics by remember { mutableStateOf(false) }
     var sleepRemainingMin by remember { mutableStateOf(0) }
@@ -612,6 +657,11 @@ fun NowPlayingSheet(
     val accent = MaterialTheme.colorScheme.primary
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val sleepActive = sleepEndAt != null || sleepAfterTrack
+    val isYtTrack = song.remote == OnlineSource.YouTube.name || song.remote == OnlineSource.YouTubeMusic.name
+
+    LaunchedEffect(song.id) {
+        if (isYtTrack) onRequestAudioTracks()
+    }
 
     LaunchedEffect(showLyrics, song.id) {
         if (showLyrics) onRequestLyrics()
@@ -789,6 +839,44 @@ fun NowPlayingSheet(
                                     onClick = { sleepMenu = false; onSleep(min, false) }
                                 )
                             }
+                    }
+                }
+                if (isYtTrack) {
+                    Box {
+                        Row(
+                            Modifier.clickable { langMenu = true }.padding(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Language, "Audio language", tint = accent)
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                if (activeAudioLang == "original") "ORIG" else activeAudioLang.uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        DropdownMenu(expanded = langMenu, onDismissRequest = { langMenu = false }) {
+                            val options = if (availableAudioTracks.isNotEmpty()) {
+                                availableAudioTracks.map { it.code to it.label }
+                            } else {
+                                AUDIO_LANGUAGE_OPTIONS
+                            }
+                            options.forEach { (code, label) ->
+                                DropdownMenuItem(
+                                    text = { Text(label) },
+                                    leadingIcon = {
+                                        if (activeAudioLang.equals(code, ignoreCase = true)) {
+                                            Icon(Icons.Default.Check, null)
+                                        }
+                                    },
+                                    onClick = {
+                                        langMenu = false
+                                        onSelectAudioLanguage(code)
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
                 if (song.remote != null) {

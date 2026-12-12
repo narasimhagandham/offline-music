@@ -55,9 +55,9 @@ class BeatsDownloadManager(
         if (_states.value[song.id] is DownloadState.Running) return
         _states.update { it + (song.id to DownloadState.Running(0f)) }
         scope.launch {
-            val quality = settingsStore.load().audioQuality
+            val s = settingsStore.load()
             val outcome = runCatching {
-                onlineRepo.downloadWithProgress(song, quality) { p ->
+                onlineRepo.downloadWithProgress(song, s.audioQuality, s.preferredAudioLanguage) { p ->
                     _states.update { it + (song.id to DownloadState.Running(p)) }
                 }
             }.getOrElse { DownloadOutcome.Failed(it.message ?: "Download failed") }

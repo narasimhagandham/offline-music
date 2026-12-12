@@ -27,6 +27,7 @@ import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
@@ -57,6 +58,12 @@ data class OnlineItem(
 ) {
     val isTrack get() = kind == OnlineKind.SONG || kind == OnlineKind.VIDEO
 }
+
+data class AudioTrackOption(
+    val code: String,
+    val label: String,
+    val isOriginal: Boolean = false
+)
 
 data class ResolvedStream(
     val url: String,
@@ -151,14 +158,13 @@ private object NewPipeInit {
 }
 
 class OnlineMusicRepository(private val context: Context) {
-    private data class CachedStream(val stream: ResolvedStream, val cachedAtMs: Long)
+    private data class CachedAudioStreams(val streams: List<AudioStream>, val cachedAtMs: Long)
 
-    private val streamCache = ConcurrentHashMap<String, CachedStream>()
+    private val audioStreamsCache = ConcurrentHashMap<String, CachedAudioStreams>()
 
     fun evictStreamCache(source: String?, key: String?) {
-        if (source == null || key == null) return
-        AudioQuality.entries.forEach { q ->
-            streamCache.remove("$source:$key:${q.name}")
+        if (key != null) {
+            audioStreamsCache.remove(key)
         }
     }
 
@@ -226,39 +232,10 @@ class OnlineMusicRepository(private val context: Context) {
         listOf(YoutubeSearchQueryHandlerFactory.VIDEOS to OnlineKind.VIDEO), limit = 20
     )
 
-    /** Latest videos of a followed channel, optionally filtered/queried by language. Blocking. */
-    fun channelVideos(channel: FollowedChannel, language: String? = null): List<OnlineItem> {
-        if (language.isNullOrBlank()) {
-            return browse(
-                OnlineItem(OnlineSource.YouTube, OnlineKind.CHANNEL, channel.url, channel.name, "", channel.thumbnail)
-            )
-        }
-        NewPipeInit.ensure()
-        val service = ServiceList.YouTube
-        val searched = runCatching {
-            val handler = service.searchQHFactory.fromQuery(
-                "${channel.name} $language songs",
-                listOf(YoutubeSearchQueryHandlerFactory.VIDEOS),
-                ""
-            )
-            SearchInfo.getInfo(service, handler).relatedItems
-                .filterIsInstance<StreamInfoItem>()
-                .filter { item ->
-                    val sameChannel = item.uploaderUrl == channel.url ||
-                        item.uploaderName.equals(channel.name, ignoreCase = true)
-                    sameChannel || item.name.contains(language, ignoreCase = true)
-                }
-                .map { it.toOnline(OnlineSource.YouTube, OnlineKind.VIDEO) }
-        }.getOrDefault(emptyList())
-
-        val directMatches = runCatching {
-            browse(
-                OnlineItem(OnlineSource.YouTube, OnlineKind.CHANNEL, channel.url, channel.name, "", channel.thumbnail)
-            ).filter { it.title.contains(language, ignoreCase = true) }
-        }.getOrDefault(emptyList())
-
-        return (searched + directMatches).distinctBy { it.key }
-    }
+    /** Latest videos of a followed channel. Blocking. */
+    fun channelVideos(channel: FollowedChannel): List<OnlineItem> = browse(
+        OnlineItem(OnlineSource.YouTube, OnlineKind.CHANNEL, channel.url, channel.name, "", channel.thumbnail)
+    )
 
     /** Tracks inside a channel, album or playlist. Blocking. */
     fun browse(item: OnlineItem): List<OnlineItem> {
@@ -277,12 +254,51 @@ class OnlineMusicRepository(private val context: Context) {
         return streams.map { it.toOnline(item.source, trackKind) }
     }
 
-    /** Direct audio stream for playback or downloading across all sources, honoring [quality]. */
+    private fun getCachedOrFetchAudioStreams(key: String): List<AudioStream> {
+        val now = System.currentTimeMillis()
+        audioStreamsCache[key]?.let { cached ->
+            if (now - cached.cachedAtMs < STREAM_CACHE_TTL_MS) return cached.streams
+        }
+        NewPipeInit.ensure()
+        val streams = StreamInfo.getInfo(ServiceList.YouTube, key).audioStreams.filter { it.isUrl }
+        audioStreamsCache[key] = CachedAudioStreams(streams, now)
+        return streams
+    }
+
+    /** Returns available audio track languages for a YouTube / YouTube Music track. */
+    fun getAudioTracks(sourceName: String?, key: String?): List<AudioTrackOption> {
+        if (sourceName == OnlineSource.JioSaavn.name) return emptyList()
+        val safeKey = key?.takeIf { it.isNotBlank() } ?: return emptyList()
+        val streams = runCatching { getCachedOrFetchAudioStreams(safeKey) }.getOrDefault(emptyList())
+        val map = linkedMapOf<String, AudioTrackOption>()
+        streams
+            .filter { it.audioTrackType != AudioTrackType.DESCRIPTIVE }
+            .forEach { s ->
+                val loc = s.audioLocale ?: return@forEach
+                val code = loc.language.lowercase()
+                if (code.isBlank()) return@forEach
+                val isOrig = s.audioTrackType == AudioTrackType.ORIGINAL
+                val rawLabel = s.audioTrackName?.takeIf { it.isNotBlank() }
+                    ?: audioLanguageLabel(code) + if (isOrig) " (Original)" else ""
+                val prev = map[code]
+                if (prev == null || (isOrig && !prev.isOriginal)) {
+                    map[code] = AudioTrackOption(code, rawLabel, isOrig)
+                }
+            }
+        return map.values.sortedWith(
+            compareByDescending<AudioTrackOption> { it.code == "en" }
+                .thenByDescending { it.isOriginal }
+                .thenBy { it.label }
+        )
+    }
+
+    /** Direct audio stream for playback or downloading across all sources, honoring [quality] and [preferredLang]. */
     fun resolveStream(
         sourceName: String?,
         key: String?,
         remoteUrl: String? = null,
-        quality: AudioQuality = AudioQuality.MEDIUM
+        quality: AudioQuality = AudioQuality.MEDIUM,
+        preferredLang: String = "en"
     ): ResolvedStream? {
         if (sourceName == OnlineSource.JioSaavn.name) {
             val url = remoteUrl?.takeIf { it.isNotBlank() }?.let { applySaavnQuality(it, quality) }
@@ -290,17 +306,14 @@ class OnlineMusicRepository(private val context: Context) {
             return url?.let { ResolvedStream(it, "m4a", "audio/mp4") }
         }
         val safeKey = key?.takeIf { it.isNotBlank() } ?: return null
-        val cacheKey = "${sourceName.orEmpty()}:$safeKey:${quality.name}"
-        val now = System.currentTimeMillis()
-        streamCache[cacheKey]?.let { cached ->
-            if (now - cached.cachedAtMs < STREAM_CACHE_TTL_MS) return cached.stream
-        }
+        val usable = getCachedOrFetchAudioStreams(safeKey)
+        if (usable.isEmpty()) return null
 
-        NewPipeInit.ensure()
-        val info = StreamInfo.getInfo(ServiceList.YouTube, safeKey)
-        val usable = info.audioStreams.filter { it.isUrl }
-        val progressive = usable.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
-        val pool = progressive.ifEmpty { usable }
+        val nonDescriptive = usable.filter { it.audioTrackType != AudioTrackType.DESCRIPTIVE }.ifEmpty { usable }
+        val langMatched = selectLanguagePool(nonDescriptive, preferredLang)
+
+        val progressive = langMatched.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+        val pool = progressive.ifEmpty { langMatched }
         val best = when (quality) {
             AudioQuality.LOW -> pool
                 .sortedWith(compareBy<AudioStream> { it.averageBitrate }.thenByDescending { it.format?.suffix == "m4a" })
@@ -334,13 +347,34 @@ class OnlineMusicRepository(private val context: Context) {
             "mp3" -> "audio/mpeg"
             else -> "audio/mp4"
         }
-        val resolved = ResolvedStream(best.content, ext, mime)
-        streamCache[cacheKey] = CachedStream(resolved, now)
-        return resolved
+        return ResolvedStream(best.content, ext, mime)
     }
 
-    fun resolve(song: Song, quality: AudioQuality = AudioQuality.MEDIUM): String? =
-        resolveStream(song.remote, song.remoteKey, song.remoteUrl, quality)?.url
+    private fun selectLanguagePool(streams: List<AudioStream>, preferredLang: String): List<AudioStream> {
+        val hasLocaleMetadata = streams.any { it.audioLocale != null }
+        if (!hasLocaleMetadata) return streams
+
+        if (preferredLang.equals("original", ignoreCase = true)) {
+            val orig = streams.filter { it.audioTrackType == AudioTrackType.ORIGINAL }
+            if (orig.isNotEmpty()) return orig
+        } else {
+            val exact = streams.filter { it.audioLocale?.language.equals(preferredLang, ignoreCase = true) }
+            if (exact.isNotEmpty()) {
+                val exactOrig = exact.filter { it.audioTrackType == AudioTrackType.ORIGINAL }
+                return exactOrig.ifEmpty { exact }
+            }
+            // Fallback to English first if user asked for another unavailable language
+            if (!preferredLang.equals("en", ignoreCase = true)) {
+                val english = streams.filter { it.audioLocale?.language.equals("en", ignoreCase = true) }
+                if (english.isNotEmpty()) return english
+            }
+        }
+        val origFallback = streams.filter { it.audioTrackType == AudioTrackType.ORIGINAL }
+        return origFallback.ifEmpty { streams }
+    }
+
+    fun resolve(song: Song, quality: AudioQuality = AudioQuality.MEDIUM, preferredLang: String = "en"): String? =
+        resolveStream(song.remote, song.remoteKey, song.remoteUrl, quality, preferredLang)?.url
 
     private fun fetchSaavnTrackUrl(id: String, quality: AudioQuality): String? {
         val json = saavnCall("song.getDetails", "pids=${Uri.encode(id)}")
@@ -411,9 +445,10 @@ class OnlineMusicRepository(private val context: Context) {
     fun downloadWithProgress(
         song: Song,
         quality: AudioQuality = AudioQuality.MEDIUM,
+        preferredLang: String = "en",
         onProgress: (Float) -> Unit
     ): DownloadOutcome {
-        val stream = resolveStream(song.remote, song.remoteKey, song.remoteUrl, quality)
+        val stream = resolveStream(song.remote, song.remoteKey, song.remoteUrl, quality, preferredLang)
             ?: return DownloadOutcome.Failed("Couldn't resolve audio stream")
         val baseName = sanitizedFileBase(song.title)
         val fileName = "$baseName.${stream.extension}"

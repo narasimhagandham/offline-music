@@ -4,6 +4,7 @@ import com.example.jetnews.ui.AudioQuality
 import com.example.jetnews.ui.OnlineSource
 import com.example.jetnews.ui.QueueItem
 import com.example.jetnews.ui.applySaavnQuality
+import com.example.jetnews.ui.audioLanguageLabel
 import com.example.jetnews.ui.buildStableQueueKeys
 import com.example.jetnews.ui.formatFrequencyHz
 import com.example.jetnews.ui.formatTime
@@ -56,6 +57,13 @@ class BeatsHelpersTest {
     @Test
     fun unescapeHtml_decodesEntities() {
         assertEquals("Tom & Jerry's \"Show\"", unescapeHtml("Tom &amp; Jerry&#039;s &quot;Show&quot;"))
+    }
+
+    @Test
+    fun audioLanguageLabel_resolvesKnownAndFallbackCodes() {
+        assertEquals("English", audioLanguageLabel("en"))
+        assertEquals("Hindi", audioLanguageLabel("hi"))
+        assertEquals("Original", audioLanguageLabel("original"))
     }
 
     @Test

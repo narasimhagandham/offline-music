@@ -92,19 +92,22 @@ class SongActions(
     val onDeleteLocal: ((Song) -> Unit)? = null
 )
 
-fun buildResolveUri(source: String, key: String, remoteUrl: String? = null): Uri =
+fun buildResolveUri(source: String, key: String, remoteUrl: String? = null, lang: String? = null): Uri =
     Uri.Builder()
         .scheme(RESOLVE_SCHEME)
         .authority(RESOLVE_HOST)
         .appendQueryParameter("source", source)
         .appendQueryParameter("key", key)
-        .apply { if (!remoteUrl.isNullOrBlank()) appendQueryParameter("url", remoteUrl) }
+        .apply {
+            if (!remoteUrl.isNullOrBlank()) appendQueryParameter("url", remoteUrl)
+            if (!lang.isNullOrBlank()) appendQueryParameter("lang", lang)
+        }
         .build()
 
-fun Song.toMediaItem(): MediaItem {
+fun Song.toMediaItem(langOverride: String? = null): MediaItem {
     val playbackUri = when {
         uri != Uri.EMPTY -> uri
-        remote != null -> buildResolveUri(remote, remoteKey, remoteUrl)
+        remote != null -> buildResolveUri(remote, remoteKey, remoteUrl, langOverride)
         else -> Uri.EMPTY
     }
     val extras = Bundle().apply {

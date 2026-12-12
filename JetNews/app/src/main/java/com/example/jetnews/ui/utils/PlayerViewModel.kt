@@ -46,8 +46,6 @@ enum class AppTab(val label: String) {
 
 data class DiscoverKey(val mode: DiscoverMode, val language: String?)
 
-data class FollowingKey(val channelUrl: String, val language: String?)
-
 sealed interface LyricsUiState {
     data object Idle : LyricsUiState
     data object Loading : LyricsUiState
@@ -123,12 +121,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     var discoverErrorKey by mutableStateOf<DiscoverKey?>(null)
         private set
 
-    // Following cache per channel + language
-    var followingCache by mutableStateOf<Map<FollowingKey, List<Song>>>(emptyMap())
+    // Following cache per channel URL
+    var followingCache by mutableStateOf<Map<String, List<Song>>>(emptyMap())
         private set
-    var followingLoadingKeys by mutableStateOf<Set<FollowingKey>>(emptySet())
+    var followingLoadingUrls by mutableStateOf<Set<String>>(emptySet())
         private set
-    var followingErrorKeys by mutableStateOf<Set<FollowingKey>>(emptySet())
+    var followingErrorUrls by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    var availableAudioTracks by mutableStateOf<List<AudioTrackOption>>(emptyList())
+        private set
+    var activeAudioLang by mutableStateOf(settings.preferredAudioLanguage)
         private set
 
     // Navigation shortcut for "Go to Album"
@@ -186,6 +189,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (id != null && reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
                 recordPlay(id, mediaItem)
             }
+            availableAudioTracks = emptyList()
+            val fallback = mediaItem?.toSongFallback()
+            if (fallback != null) loadAudioTracks(fallback)
             savePlaybackState()
         }
 
@@ -284,6 +290,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val prevOffline = settings.offlineSongs
         val prevSort = settings.defaultSort
         settings = newSettings
+        activeAudioLang = newSettings.preferredAudioLanguage
         settingsStore.save(newSettings)
         if (!newSettings.offlineSongs && (tab == AppTab.SONGS || tab == AppTab.ALBUMS)) {
             tab = AppTab.DISCOVER
@@ -402,30 +409,58 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun loadFollowingChannel(channel: FollowedChannel, language: String?, force: Boolean = false) {
-        val key = FollowingKey(channel.url, language)
-        if (!force && (key in followingCache || key in followingLoadingKeys)) return
+    fun loadFollowingChannel(channel: FollowedChannel, force: Boolean = false) {
+        val url = channel.url
+        if (!force && (url in followingCache || url in followingLoadingUrls)) return
         viewModelScope.launch {
-            followingLoadingKeys = followingLoadingKeys + key
-            followingErrorKeys = followingErrorKeys - key
+            followingLoadingUrls = followingLoadingUrls + url
+            followingErrorUrls = followingErrorUrls - url
             try {
-                val items = withContext(Dispatchers.IO) { online.channelVideos(channel, language).take(15) }
+                val items = withContext(Dispatchers.IO) { online.channelVideos(channel).take(15) }
                 val songs = items.map { it.toSong() }.distinctBy { it.id }
-                followingCache = followingCache + (key to songs)
+                followingCache = followingCache + (url to songs)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                followingErrorKeys = followingErrorKeys + key
+                followingErrorUrls = followingErrorUrls + url
             } finally {
-                followingLoadingKeys = followingLoadingKeys - key
+                followingLoadingUrls = followingLoadingUrls - url
             }
         }
     }
 
-    fun refreshFollowingAll(language: String?) {
+    fun refreshFollowingAll() {
         settings.followedChannels.forEach { ch ->
-            loadFollowingChannel(ch, language, force = true)
+            loadFollowingChannel(ch, force = true)
         }
+    }
+
+    fun loadAudioTracks(song: Song) {
+        if (song.remote != OnlineSource.YouTube.name && song.remote != OnlineSource.YouTubeMusic.name) {
+            availableAudioTracks = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            val tracks = withContext(Dispatchers.IO) { online.getAudioTracks(song.remote, song.remoteKey) }
+            availableAudioTracks = tracks
+        }
+    }
+
+    fun selectAudioLanguage(langCode: String, currentSong: Song? = null) {
+        activeAudioLang = langCode
+        updateSettings(settings.copy(preferredAudioLanguage = langCode))
+        val ctrl = controller ?: return
+        val song = currentSong ?: return
+        if (song.remote != OnlineSource.YouTube.name && song.remote != OnlineSource.YouTubeMusic.name) return
+        val idx = ctrl.currentMediaItemIndex
+        if (idx < 0 || idx >= ctrl.mediaItemCount) return
+        val savedPos = ctrl.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = ctrl.isPlaying || ctrl.playWhenReady
+        ctrl.replaceMediaItem(idx, song.toMediaItem(langOverride = langCode))
+        ctrl.seekTo(idx, savedPos)
+        ctrl.prepare()
+        if (wasPlaying) ctrl.play()
+        emit("Audio language: ${audioLanguageLabel(langCode)}")
     }
 
     private fun rememberOnlineMetadata(songs: List<Song>) {

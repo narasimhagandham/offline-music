@@ -22,6 +22,23 @@ enum class AudioQuality(val label: String, val saavnSuffix: String, val targetKb
     HIGH("High (320 kbps)", "_320.mp4", 320)
 }
 
+val AUDIO_LANGUAGE_OPTIONS: List<Pair<String, String>> = listOf(
+    "en" to "English",
+    "original" to "Original",
+    "hi" to "Hindi",
+    "te" to "Telugu",
+    "ta" to "Tamil",
+    "kn" to "Kannada",
+    "ml" to "Malayalam",
+    "es" to "Spanish",
+    "ko" to "Korean"
+)
+
+fun audioLanguageLabel(code: String): String =
+    AUDIO_LANGUAGE_OPTIONS.firstOrNull { it.first.equals(code, ignoreCase = true) }?.second
+        ?: java.util.Locale.forLanguageTag(code).getDisplayLanguage(java.util.Locale.ENGLISH)
+            .takeIf { it.isNotBlank() } ?: code.uppercase()
+
 data class AppSettings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
@@ -33,6 +50,7 @@ data class AppSettings(
     val reduceAnimations: Boolean = false,
     val offlineSongs: Boolean = true,
     val audioQuality: AudioQuality = AudioQuality.MEDIUM,
+    val preferredAudioLanguage: String = "en",
     val musicLanguages: Set<String> = emptySet(),
     val followedChannels: List<FollowedChannel> = emptyList()
 )
@@ -86,6 +104,8 @@ class SettingsStore(context: Context) {
             offlineSongs = prefs.getBoolean("offline_songs", d.offlineSongs),
             audioQuality = runCatching { AudioQuality.valueOf(rawQuality.orEmpty()) }
                 .getOrDefault(d.audioQuality),
+            preferredAudioLanguage = prefs.getString("preferred_audio_lang", d.preferredAudioLanguage)
+                ?.ifBlank { d.preferredAudioLanguage } ?: d.preferredAudioLanguage,
             musicLanguages = prefs.getStringSet("music_languages", emptySet())?.toSet() ?: emptySet(),
             followedChannels = decodeChannels(prefs.getString("followed_channels", null))
         )
@@ -103,6 +123,7 @@ class SettingsStore(context: Context) {
             .putBoolean("reduce_animations", s.reduceAnimations)
             .putBoolean("offline_songs", s.offlineSongs)
             .putString("audio_quality", s.audioQuality.name)
+            .putString("preferred_audio_lang", s.preferredAudioLanguage)
             .putStringSet("music_languages", s.musicLanguages)
             .putString("followed_channels", encodeChannels(s.followedChannels))
             .apply()

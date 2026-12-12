@@ -2,8 +2,6 @@ package com.example.jetnews.ui
 
 import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,13 +18,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Shuffle
@@ -36,10 +36,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,11 +49,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -61,61 +59,74 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 
-/** Dedicated Following tab showing followed channels with language filter and horizontal video shelves. */
+/** Dedicated Following tab showing followed channels with horizontal video shelves and an audio language selector. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FollowingTab(
     settings: AppSettings,
-    followingCache: Map<FollowingKey, List<Song>>,
-    loadingKeys: Set<FollowingKey>,
-    errorKeys: Set<FollowingKey>,
+    followingCache: Map<String, List<Song>>,
+    loadingUrls: Set<String>,
+    errorUrls: Set<String>,
     favIds: Set<Long>,
     currentId: Long?,
     isPlaying: Boolean,
     actions: SongActions,
     downloads: Map<Long, DownloadState>,
-    onLoadChannel: (FollowedChannel, String?, Boolean) -> Unit,
-    onRefreshAll: (String?) -> Unit,
+    onSelectAudioLanguage: (String) -> Unit,
+    onLoadChannel: (FollowedChannel, Boolean) -> Unit,
+    onRefreshAll: () -> Unit,
     onPlay: (Song, List<Song>) -> Unit,
     onShuffle: (List<Song>) -> Unit,
     onUnfollow: (FollowedChannel) -> Unit,
     extraMenu: (Song) -> (@Composable (dismiss: () -> Unit) -> Unit)
 ) {
-    val languageChoices = remember(settings.musicLanguages) {
-        val preferred = MUSIC_LANGUAGES.filter { it in settings.musicLanguages }
-        if (preferred.isNotEmpty()) preferred else MUSIC_LANGUAGES
-    }
-    var selectedLanguage by rememberSaveable { mutableStateOf<String?>(null) }
-    val activeLanguage = selectedLanguage?.takeIf { it in languageChoices }
+    var langMenu by remember { mutableStateOf(false) }
 
-    LaunchedEffect(settings.followedChannels, activeLanguage) {
+    LaunchedEffect(settings.followedChannels) {
         settings.followedChannels.forEach { ch ->
-            onLoadChannel(ch, activeLanguage, false)
+            onLoadChannel(ch, false)
         }
     }
 
-    val isRefreshing = settings.followedChannels.any {
-        FollowingKey(it.url, activeLanguage) in loadingKeys
-    }
+    val isRefreshing = settings.followedChannels.any { it.url in loadingUrls }
 
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            FilterChip(
-                selected = activeLanguage == null,
-                onClick = { selectedLanguage = null },
-                label = { Text("All languages") }
+            Text(
+                "Followed channels",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            languageChoices.forEach { lang ->
-                FilterChip(
-                    selected = activeLanguage == lang,
-                    onClick = { selectedLanguage = lang },
-                    label = { Text(lang) }
-                )
+            Box {
+                OutlinedButton(
+                    onClick = { langMenu = true },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Default.Language, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Audio: ${audioLanguageLabel(settings.preferredAudioLanguage)}")
+                    Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp))
+                }
+                DropdownMenu(expanded = langMenu, onDismissRequest = { langMenu = false }) {
+                    AUDIO_LANGUAGE_OPTIONS.forEach { (code, label) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            leadingIcon = {
+                                if (settings.preferredAudioLanguage.equals(code, ignoreCase = true)) {
+                                    Icon(Icons.Default.Check, null)
+                                }
+                            },
+                            onClick = {
+                                langMenu = false
+                                onSelectAudioLanguage(code)
+                            }
+                        )
+                    }
+                }
             }
         }
 
@@ -132,7 +143,7 @@ fun FollowingTab(
 
         PullToRefreshBox(
             isRefreshing = isRefreshing,
-            onRefresh = { onRefreshAll(activeLanguage) },
+            onRefresh = onRefreshAll,
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
             LazyColumn(
@@ -141,10 +152,9 @@ fun FollowingTab(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 items(settings.followedChannels, key = { it.url }) { ch ->
-                    val key = FollowingKey(ch.url, activeLanguage)
-                    val loading = key in loadingKeys
-                    val failed = key in errorKeys && key !in followingCache
-                    val tracks = followingCache[key].orEmpty().map { it.copy(isFavorite = it.id in favIds) }
+                    val loading = ch.url in loadingUrls
+                    val failed = ch.url in errorUrls && ch.url !in followingCache
+                    val tracks = followingCache[ch.url].orEmpty().map { it.copy(isFavorite = it.id in favIds) }
 
                     Column(Modifier.fillMaxWidth()) {
                         Row(
@@ -157,22 +167,14 @@ fun FollowingTab(
                                 round = true
                             )
                             Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    ch.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (activeLanguage != null) {
-                                    Text(
-                                        activeLanguage,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
+                            Text(
+                                ch.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                             if (tracks.isNotEmpty()) {
                                 IconButton(onClick = { onShuffle(tracks) }) {
                                     Icon(Icons.Default.Shuffle, "Shuffle ${ch.name}")
@@ -199,16 +201,12 @@ fun FollowingTab(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f)
                                 )
-                                TextButton(onClick = { onLoadChannel(ch, activeLanguage, true) }) {
+                                TextButton(onClick = { onLoadChannel(ch, true) }) {
                                     Text("Retry")
                                 }
                             }
                             tracks.isEmpty() -> Text(
-                                if (activeLanguage != null) {
-                                    "No $activeLanguage videos found for ${ch.name}"
-                                } else {
-                                    "No videos found"
-                                },
+                                "No videos found",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)

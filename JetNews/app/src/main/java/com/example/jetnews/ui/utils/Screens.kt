@@ -155,6 +155,24 @@ fun SettingsScreen(
                     )
                 }
             }
+            Text(
+                "Default video audio language",
+                Modifier.padding(horizontal = 20.dp),
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AUDIO_LANGUAGE_OPTIONS.forEach { (code, label) ->
+                    FilterChip(
+                        selected = settings.preferredAudioLanguage.equals(code, ignoreCase = true),
+                        onClick = { onChange(settings.copy(preferredAudioLanguage = code)) },
+                        label = { Text(label) }
+                    )
+                }
+            }
 
             HorizontalDivider()
             SectionTitle("Music language")
