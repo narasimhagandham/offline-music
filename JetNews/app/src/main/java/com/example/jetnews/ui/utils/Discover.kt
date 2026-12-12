@@ -16,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -27,11 +26,10 @@ enum class DiscoverMode(val label: String) {
     RECENT("Recently played"),
     MOST("Most played"),
     WEEKLY("This week"),
-    TOP("Top 20"),
-    FOLLOWING("Following")
+    TOP("Top 20")
 }
 
-/** Language based weekly / top 20 songs, plus the latest videos of followed channels. */
+/** Language-based weekly / top 20 / latest songs and personal listening history. */
 @Composable
 fun DiscoverTab(
     settings: AppSettings,
@@ -56,11 +54,7 @@ fun DiscoverTab(
     val mode = DiscoverMode.entries.firstOrNull { it.name == modeName } ?: DiscoverMode.ALL
     var language by rememberSaveable { mutableStateOf<String?>(null) }
     val activeLanguage = language?.takeIf { it in languages } ?: languages.firstOrNull()
-
-    val channelsKey = remember(mode, settings.followedChannels) {
-        if (mode == DiscoverMode.FOLLOWING) settings.followedChannels.joinToString(",") { it.url } else ""
-    }
-    val key = DiscoverKey(mode, activeLanguage, channelsKey)
+    val key = DiscoverKey(mode, activeLanguage)
 
     LaunchedEffect(key) {
         onLoad(mode, activeLanguage, false)
@@ -78,8 +72,6 @@ fun DiscoverTab(
         mode == DiscoverMode.RECENT || mode == DiscoverMode.MOST -> "Nothing played yet"
         loading -> "Loading…"
         failed -> "Couldn't load songs. Check your connection."
-        mode == DiscoverMode.FOLLOWING && settings.followedChannels.isEmpty() ->
-            "Follow a channel from search results to see its latest videos here"
         (mode == DiscoverMode.WEEKLY || mode == DiscoverMode.TOP) && activeLanguage == null ->
             "Pick your music languages in Settings"
         else -> "Nothing found"

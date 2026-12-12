@@ -15,20 +15,47 @@ sealed interface DownloadState {
     data class Failed(val message: String) : DownloadState
 }
 
-/** App-scoped download manager so downloads continue if the user leaves Search or rotates the screen. */
+/** App-scoped download manager that tracks persistent downloads and verifies local existence. */
 class BeatsDownloadManager(
     private val onlineRepo: OnlineMusicRepository,
-    private val settingsStore: SettingsStore
+    private val settingsStore: SettingsStore,
+    private val musicStore: MusicStore
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _states = MutableStateFlow<Map<Long, DownloadState>>(emptyMap())
     val states: StateFlow<Map<Long, DownloadState>> = _states.asStateFlow()
 
+    init {
+        scope.launch { verifyExistingDownloads() }
+    }
+
+    /** Removes stale completed records if the user deleted the file locally (e.g. via File Manager). */
+    fun verifyExistingDownloads() {
+        val records = musicStore.loadDownloadedRecords()
+        if (records.isEmpty()) {
+            _states.update { map -> map.filterValues { it is DownloadState.Running } }
+            return
+        }
+        val validRecords = records.filterValues { onlineRepo.isRecordPresentOnDevice(it) }
+        if (validRecords.size != records.size) {
+            musicStore.saveDownloadedRecords(validRecords)
+        }
+        _states.update { current ->
+            val running = current.filterValues { it is DownloadState.Running }
+            val completed = validRecords.mapValues { (_, rec) ->
+                DownloadState.Completed("Saved to Music/${rec.fileName}")
+            }
+            completed + running
+        }
+    }
+
+    fun isDownloaded(songId: Long): Boolean = _states.value[songId] is DownloadState.Completed
+
     fun enqueue(song: Song, onFinished: (DownloadOutcome) -> Unit) {
         if (_states.value[song.id] is DownloadState.Running) return
         _states.update { it + (song.id to DownloadState.Running(0f)) }
         scope.launch {
-            val quality = settingsStore.load().saavnQuality
+            val quality = settingsStore.load().audioQuality
             val outcome = runCatching {
                 onlineRepo.downloadWithProgress(song, quality) { p ->
                     _states.update { it + (song.id to DownloadState.Running(p)) }
@@ -36,8 +63,16 @@ class BeatsDownloadManager(
             }.getOrElse { DownloadOutcome.Failed(it.message ?: "Download failed") }
 
             val finalState = when (outcome) {
-                is DownloadOutcome.Saved -> DownloadState.Completed(outcome.message)
-                is DownloadOutcome.AlreadyExists -> DownloadState.Completed(outcome.message)
+                is DownloadOutcome.Saved -> {
+                    val updated = musicStore.loadDownloadedRecords() + (song.id to outcome.record)
+                    musicStore.saveDownloadedRecords(updated)
+                    DownloadState.Completed(outcome.message)
+                }
+                is DownloadOutcome.AlreadyExists -> {
+                    val updated = musicStore.loadDownloadedRecords() + (song.id to outcome.record)
+                    musicStore.saveDownloadedRecords(updated)
+                    DownloadState.Completed(outcome.message)
+                }
                 is DownloadOutcome.Failed -> DownloadState.Failed(outcome.reason)
             }
             _states.update { it + (song.id to finalState) }

@@ -44,16 +44,17 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -166,10 +167,15 @@ private fun PermissionPromptCard(onGrant: () -> Unit) {
     ) {
         Icon(Icons.Default.MusicNote, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(16.dp))
-        Text("Audio Permission Needed for Local Music", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(
+            "Audio Permission Needed for Local Music",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
         Spacer(Modifier.height(8.dp))
         Text(
-            "Allow access to your audio files to browse local songs, albums, and artists. Online Discover and Search work without this permission.",
+            "Allow access to your audio files to browse local songs and albums. Online Discover, Following, and Search work without this permission.",
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -214,6 +220,7 @@ fun MusicContent(
         if (result.resultCode == Activity.RESULT_OK) {
             vm.emit("Deleted from device")
             vm.refreshLocalSongs()
+            vm.verifyDownloads()
         }
     }
 
@@ -264,6 +271,23 @@ fun MusicContent(
         allSongs.groupingBy { it.folder }.eachCount().toList().sortedBy { it.first.lowercase() }
     }
 
+    val visibleTabs = remember(settings.offlineSongs) {
+        buildList {
+            add(AppTab.DISCOVER)
+            add(AppTab.FOLLOWING)
+            if (settings.offlineSongs) {
+                add(AppTab.SONGS)
+                add(AppTab.ALBUMS)
+            }
+            add(AppTab.FAVORITES)
+            add(AppTab.PLAYLISTS)
+        }
+    }
+
+    LaunchedEffect(visibleTabs) {
+        if (vm.tab !in visibleTabs) vm.tab = AppTab.DISCOVER
+    }
+
     var sortMenu by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
     var resumed by remember { mutableStateOf(true) }
@@ -276,11 +300,15 @@ fun MusicContent(
             ?: vm.controller?.currentMediaItem?.toSongFallback(isFavorite = id in favorites || id in onlineFavIds)
     }
 
-    // Track whether the app is on screen so we can stop updating the UI in the background
+    // Track whether the app is on screen; also re-verify local downloads on resume
     DisposableEffect(ctx) {
         val owner = ctx as? LifecycleOwner
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) resumed = true
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumed = true
+                vm.verifyDownloads()
+                if (hasAudioPermission && settings.offlineSongs) vm.refreshLocalSongs()
+            }
             if (event == Lifecycle.Event.ON_PAUSE) resumed = false
             if (event == Lifecycle.Event.ON_STOP) vm.savePlaybackState()
         }
@@ -302,22 +330,21 @@ fun MusicContent(
         }
     }
 
-    val actions = remember(vm) {
+    val actions = remember(vm, settings.offlineSongs) {
         SongActions(
             onFavorite = { vm.toggleFav(it) },
             onPlayNext = { vm.playNext(it) },
             onAddToQueue = { vm.addToQueue(it) },
             onAddToPlaylist = { vm.songToAdd = it },
             onShare = { shareSong(ctx, it) },
-            onGoToAlbum = { album ->
-                vm.setSearchOpenState(false)
-                vm.tab = 2
-                vm.pendingGroupSelection = 2 to album
-            },
-            onGoToArtist = { artist ->
-                vm.setSearchOpenState(false)
-                vm.tab = 3
-                vm.pendingGroupSelection = 3 to artist
+            onGoToAlbum = if (settings.offlineSongs) {
+                { album ->
+                    vm.setSearchOpenState(false)
+                    vm.tab = AppTab.ALBUMS
+                    vm.pendingAlbumSelection = album
+                }
+            } else {
+                null
             },
             onDeleteLocal = { requestDeleteSong(it) }
         )
@@ -326,13 +353,26 @@ fun MusicContent(
     val downloadMenu: (Song) -> (@Composable (dismiss: () -> Unit) -> Unit) = { song ->
         { dismiss ->
             if (song.remote != null) {
-                DropdownMenuItem(
-                    text = { Text("Download") },
-                    onClick = {
-                        dismiss()
-                        vm.downloadSong(song)
-                    }
-                )
+                when (val dState = downloads[song.id]) {
+                    is DownloadState.Running -> DropdownMenuItem(
+                        text = { Text("Downloading ${(dState.progress * 100).toInt()}%") },
+                        enabled = false,
+                        onClick = { dismiss() }
+                    )
+                    is DownloadState.Completed -> DropdownMenuItem(
+                        text = { Text("Downloaded") },
+                        leadingIcon = { Icon(Icons.Default.CheckCircle, null) },
+                        enabled = false,
+                        onClick = { dismiss() }
+                    )
+                    else -> DropdownMenuItem(
+                        text = { Text("Download") },
+                        onClick = {
+                            dismiss()
+                            vm.downloadSong(song)
+                        }
+                    )
+                }
             }
         }
     }
@@ -431,14 +471,7 @@ fun MusicContent(
                                 )
                             )
                         } else {
-                            Column {
-                                Text("Beats", fontWeight = FontWeight.Bold)
-                                Text(
-                                    "${songs.size} songs",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text("Beats", fontWeight = FontWeight.Bold)
                         }
                     },
                     actions = {
@@ -462,7 +495,7 @@ fun MusicContent(
                                 }
                             }
                         }
-                        if (vm.tab == 5) {
+                        if (vm.tab == AppTab.PLAYLISTS) {
                             IconButton(onClick = { vm.showNewPlaylist = true }) {
                                 Icon(Icons.Default.Add, "New Playlist")
                             }
@@ -487,6 +520,7 @@ fun MusicContent(
                                         onClick = {
                                             moreMenu = false
                                             vm.refreshLocalSongs()
+                                            vm.verifyDownloads()
                                             vm.emit("Scanning local music…")
                                         }
                                     )
@@ -521,21 +555,20 @@ fun MusicContent(
                         }
                     }
                     NavigationBar {
-                        val labels = listOf("Discover", "Songs", "Albums", "Artists", "Favorites", "Playlists")
-                        val icons = listOf(
-                            Icons.Default.Language,
-                            Icons.Default.MusicNote,
-                            Icons.Default.Album,
-                            Icons.Default.Person,
-                            Icons.Default.Favorite,
-                            Icons.AutoMirrored.Filled.QueueMusic
-                        )
-                        labels.forEachIndexed { i, label ->
+                        visibleTabs.forEach { t ->
+                            val icon = when (t) {
+                                AppTab.DISCOVER -> Icons.Default.Language
+                                AppTab.FOLLOWING -> Icons.Default.Subscriptions
+                                AppTab.SONGS -> Icons.Default.MusicNote
+                                AppTab.ALBUMS -> Icons.Default.Album
+                                AppTab.FAVORITES -> Icons.Default.Favorite
+                                AppTab.PLAYLISTS -> Icons.AutoMirrored.Filled.QueueMusic
+                            }
                             NavigationBarItem(
-                                selected = vm.tab == i,
-                                onClick = { vm.tab = i },
-                                icon = { Icon(icons[i], label) },
-                                label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                                selected = vm.tab == t,
+                                onClick = { vm.tab = t },
+                                icon = { Icon(icon, t.label) },
+                                label = { Text(t.label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
                             )
                         }
                     }
@@ -602,9 +635,9 @@ fun MusicContent(
                         )
                     }
                 } else {
-                    val tabContent: @Composable (Int) -> Unit = { t ->
+                    val tabContent: @Composable (AppTab) -> Unit = { t ->
                         when (t) {
-                            0 -> DiscoverTab(
+                            AppTab.DISCOVER -> DiscoverTab(
                                 settings = settings,
                                 discoverCache = vm.discoverCache,
                                 loadingKey = vm.discoverLoadingKey,
@@ -623,7 +656,30 @@ fun MusicContent(
                                 extraMenu = downloadMenu
                             )
 
-                            1 -> if (!hasAudioPermission && settings.offlineSongs) {
+                            AppTab.FOLLOWING -> FollowingTab(
+                                settings = settings,
+                                followingCache = vm.followingCache,
+                                loadingKeys = vm.followingLoadingKeys,
+                                errorKeys = vm.followingErrorKeys,
+                                favIds = onlineFavIds,
+                                currentId = currentId,
+                                isPlaying = isPlaying,
+                                actions = actions,
+                                downloads = downloads,
+                                onLoadChannel = { ch, lang, force -> vm.loadFollowingChannel(ch, lang, force) },
+                                onRefreshAll = { lang -> vm.refreshFollowingAll(lang) },
+                                onPlay = vm::play,
+                                onShuffle = vm::shuffleAll,
+                                onUnfollow = { ch ->
+                                    vm.updateSettings(
+                                        settings.copy(followedChannels = settings.followedChannels.filterNot { it.url == ch.url })
+                                    )
+                                    vm.emit("Unfollowed ${ch.name}")
+                                },
+                                extraMenu = downloadMenu
+                            )
+
+                            AppTab.SONGS -> if (!hasAudioPermission) {
                                 PermissionPromptCard(onRequestAudioPermission)
                             } else if (vm.loadingLocal && songs.isEmpty()) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -637,11 +693,7 @@ fun MusicContent(
                                     actions = actions,
                                     downloads = downloads,
                                     isRefreshing = vm.loadingLocal,
-                                    onRefresh = if (hasAudioPermission && settings.offlineSongs) {
-                                        { vm.refreshLocalSongs() }
-                                    } else {
-                                        null
-                                    },
+                                    onRefresh = { vm.refreshLocalSongs() },
                                     onPlay = { vm.play(it, songsTabList) },
                                     onShuffle = { vm.shuffleAll(songsTabList) },
                                     emptyText = when {
@@ -666,7 +718,7 @@ fun MusicContent(
                                 )
                             }
 
-                            2 -> if (!hasAudioPermission && settings.offlineSongs) {
+                            AppTab.ALBUMS -> if (!hasAudioPermission) {
                                 PermissionPromptCard(onRequestAudioPermission)
                             } else {
                                 GroupGrid(
@@ -678,29 +730,12 @@ fun MusicContent(
                                     actions = actions,
                                     onPlay = vm::play,
                                     onShuffle = vm::shuffleAll,
-                                    externalSelected = vm.pendingGroupSelection?.takeIf { it.first == 2 }?.second,
-                                    onExternalConsumed = { vm.pendingGroupSelection = null }
+                                    externalSelected = vm.pendingAlbumSelection,
+                                    onExternalConsumed = { vm.pendingAlbumSelection = null }
                                 )
                             }
 
-                            3 -> if (!hasAudioPermission && settings.offlineSongs) {
-                                PermissionPromptCard(onRequestAudioPermission)
-                            } else {
-                                GroupGrid(
-                                    songs = library,
-                                    keyOf = { it.artist },
-                                    round = true,
-                                    currentId = currentId,
-                                    isPlaying = isPlaying,
-                                    actions = actions,
-                                    onPlay = vm::play,
-                                    onShuffle = vm::shuffleAll,
-                                    externalSelected = vm.pendingGroupSelection?.takeIf { it.first == 3 }?.second,
-                                    onExternalConsumed = { vm.pendingGroupSelection = null }
-                                )
-                            }
-
-                            4 -> {
+                            AppTab.FAVORITES -> {
                                 val favs = library.filter { it.isFavorite } + onlineFavs
                                 SongList(
                                     songs = favs,
@@ -715,7 +750,7 @@ fun MusicContent(
                                 )
                             }
 
-                            else -> PlaylistList(
+                            AppTab.PLAYLISTS -> PlaylistList(
                                 playlists = playlists,
                                 songsById = allSongsById,
                                 currentId = currentId,
@@ -843,6 +878,7 @@ fun MusicContent(
                     if (deleted) {
                         vm.emit("Deleted from device")
                         vm.refreshLocalSongs()
+                        vm.verifyDownloads()
                     } else {
                         vm.emit("Couldn't delete file")
                     }

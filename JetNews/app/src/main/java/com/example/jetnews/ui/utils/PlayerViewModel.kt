@@ -23,8 +23,6 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -37,7 +35,18 @@ import java.util.UUID
 
 enum class AppScreen { MAIN, SETTINGS, EQUALIZER, QUEUE }
 
-data class DiscoverKey(val mode: DiscoverMode, val language: String?, val channelsKey: String)
+enum class AppTab(val label: String) {
+    DISCOVER("Discover"),
+    FOLLOWING("Following"),
+    SONGS("Songs"),
+    ALBUMS("Albums"),
+    FAVORITES("Favorites"),
+    PLAYLISTS("Playlists")
+}
+
+data class DiscoverKey(val mode: DiscoverMode, val language: String?)
+
+data class FollowingKey(val channelUrl: String, val language: String?)
 
 sealed interface LyricsUiState {
     data object Idle : LyricsUiState
@@ -86,7 +95,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         private set
 
     var screen by mutableStateOf(AppScreen.MAIN)
-    var tab by mutableIntStateOf(0)
+    var tab by mutableStateOf(AppTab.DISCOVER)
     var query by mutableStateOf("")
     var searchOpen by mutableStateOf(false)
     var onlineResults by mutableStateOf<Map<OnlineSource, List<OnlineItem>>>(emptyMap())
@@ -114,8 +123,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     var discoverErrorKey by mutableStateOf<DiscoverKey?>(null)
         private set
 
-    // Navigation shortcut for "Go to Album / Artist"
-    var pendingGroupSelection by mutableStateOf<Pair<Int, String>?>(null)
+    // Following cache per channel + language
+    var followingCache by mutableStateOf<Map<FollowingKey, List<Song>>>(emptyMap())
+        private set
+    var followingLoadingKeys by mutableStateOf<Set<FollowingKey>>(emptySet())
+        private set
+    var followingErrorKeys by mutableStateOf<Set<FollowingKey>>(emptySet())
+        private set
+
+    // Navigation shortcut for "Go to Album"
+    var pendingAlbumSelection by mutableStateOf<String?>(null)
 
     var showFullPlayer by mutableStateOf(false)
     var showNewPlaylist by mutableStateOf(false)
@@ -257,11 +274,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun verifyDownloads() {
+        viewModelScope.launch(Dispatchers.IO) {
+            downloadManager.verifyExistingDownloads()
+        }
+    }
+
     fun updateSettings(newSettings: AppSettings) {
         val prevOffline = settings.offlineSongs
         val prevSort = settings.defaultSort
         settings = newSettings
         settingsStore.save(newSettings)
+        if (!newSettings.offlineSongs && (tab == AppTab.SONGS || tab == AppTab.ALBUMS)) {
+            tab = AppTab.DISCOVER
+        }
         if (prevSort != newSettings.defaultSort) sort = newSettings.defaultSort
         if (prevOffline != newSettings.offlineSongs) refreshLocalSongs()
     }
@@ -349,12 +375,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun loadDiscover(mode: DiscoverMode, language: String?, force: Boolean = false) {
         if (mode == DiscoverMode.RECENT || mode == DiscoverMode.MOST) return
         if ((mode == DiscoverMode.WEEKLY || mode == DiscoverMode.TOP) && language == null) return
-        val channelsKey = if (mode == DiscoverMode.FOLLOWING) {
-            settings.followedChannels.joinToString(",") { it.url }
-        } else {
-            ""
-        }
-        val key = DiscoverKey(mode, language, channelsKey)
+        val key = DiscoverKey(mode, language)
         if (!force && key in discoverCache) return
 
         viewModelScope.launch {
@@ -367,11 +388,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         DiscoverMode.RECENT, DiscoverMode.MOST -> emptyList()
                         DiscoverMode.WEEKLY -> online.weeklySongs(language!!)
                         DiscoverMode.TOP -> online.topSongs(language!!)
-                        DiscoverMode.FOLLOWING -> coroutineScope {
-                            settings.followedChannels.map { ch ->
-                                async { runCatching { online.channelVideos(ch).take(10) }.getOrDefault(emptyList()) }
-                            }.awaitAll().flatten().sortedByDescending { it.published }
-                        }
                     }
                 }
                 val songs = result.map { it.toSong() }.distinctBy { it.id }
@@ -383,6 +399,32 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             } finally {
                 if (discoverLoadingKey == key) discoverLoadingKey = null
             }
+        }
+    }
+
+    fun loadFollowingChannel(channel: FollowedChannel, language: String?, force: Boolean = false) {
+        val key = FollowingKey(channel.url, language)
+        if (!force && (key in followingCache || key in followingLoadingKeys)) return
+        viewModelScope.launch {
+            followingLoadingKeys = followingLoadingKeys + key
+            followingErrorKeys = followingErrorKeys - key
+            try {
+                val items = withContext(Dispatchers.IO) { online.channelVideos(channel, language).take(15) }
+                val songs = items.map { it.toSong() }.distinctBy { it.id }
+                followingCache = followingCache + (key to songs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                followingErrorKeys = followingErrorKeys + key
+            } finally {
+                followingLoadingKeys = followingLoadingKeys - key
+            }
+        }
+    }
+
+    fun refreshFollowingAll(language: String?) {
+        settings.followedChannels.forEach { ch ->
+            loadFollowingChannel(ch, language, force = true)
         }
     }
 
@@ -589,6 +631,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun downloadSong(song: Song) {
         if (song.remote == null) return
+        if (downloadManager.isDownloaded(song.id)) {
+            emit("\"${song.title}\" is already downloaded")
+            return
+        }
         emit("Downloading \"${song.title}\"…")
         downloadManager.enqueue(song) { outcome ->
             viewModelScope.launch {
@@ -597,7 +643,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         emit(outcome.message)
                         refreshLocalSongs()
                     }
-                    is DownloadOutcome.AlreadyExists -> emit(outcome.message)
+                    is DownloadOutcome.AlreadyExists -> {
+                        emit(outcome.message)
+                        refreshLocalSongs()
+                    }
                     is DownloadOutcome.Failed -> emit(outcome.reason)
                 }
             }

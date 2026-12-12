@@ -138,7 +138,7 @@ fun SettingsScreen(
             HorizontalDivider()
             SectionTitle("Streaming & audio quality")
             Text(
-                "JioSaavn streaming & download quality",
+                "Streaming & download quality (All sources)",
                 Modifier.padding(horizontal = 20.dp),
                 style = MaterialTheme.typography.bodyLarge
             )
@@ -147,10 +147,10 @@ fun SettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SaavnQuality.entries.forEach { q ->
+                AudioQuality.entries.forEach { q ->
                     FilterChip(
-                        selected = settings.saavnQuality == q,
-                        onClick = { onChange(settings.copy(saavnQuality = q)) },
+                        selected = settings.audioQuality == q,
+                        onClick = { onChange(settings.copy(audioQuality = q)) },
                         label = { Text(q.label) }
                     )
                 }

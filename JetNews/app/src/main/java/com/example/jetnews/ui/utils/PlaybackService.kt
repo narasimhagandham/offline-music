@@ -52,7 +52,7 @@ class MusicPlaybackService : MediaSessionService() {
                 val source = uri.getQueryParameter("source")
                 val key = uri.getQueryParameter("key")
                 val remoteUrl = uri.getQueryParameter("url")
-                val quality = settingsStore.load().saavnQuality
+                val quality = settingsStore.load().audioQuality
                 val resolved = onlineRepo.resolveStream(source, key, remoteUrl, quality)?.url
                     ?: throw IOException("Couldn't resolve audio stream for $key")
                 dataSpec.withUri(Uri.parse(resolved))

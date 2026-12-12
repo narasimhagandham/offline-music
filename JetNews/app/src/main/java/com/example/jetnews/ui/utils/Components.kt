@@ -1,6 +1,5 @@
 package com.example.jetnews.ui
 
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -42,6 +41,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
@@ -102,7 +103,7 @@ fun formatTime(ms: Long): String {
 }
 
 @Composable
-fun ArtThumb(art: Uri?, sizeDp: Int, round: Boolean = false) {
+fun ArtThumb(model: Any?, sizeDp: Int, round: Boolean = false) {
     val shape = if (round) CircleShape else RoundedCornerShape(8.dp)
     Box(
         Modifier.size(sizeDp.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant),
@@ -110,7 +111,7 @@ fun ArtThumb(art: Uri?, sizeDp: Int, round: Boolean = false) {
     ) {
         Icon(Icons.Default.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         AsyncImage(
-            model = art,
+            model = model,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.size(sizeDp.dp)
@@ -150,7 +151,7 @@ fun SongRow(
         } else {
             ListItemDefaults.colors()
         },
-        leadingContent = { ArtThumb(song.artUri, 48) },
+        leadingContent = { ArtThumb(song.artworkModel(), 48) },
         headlineContent = {
             Text(song.title, maxLines = 1, fontWeight = if (current) FontWeight.Bold else null)
         },
@@ -198,12 +199,6 @@ fun SongRow(
                             DropdownMenuItem(
                                 text = { Text("Go to album") },
                                 onClick = { menu = false; actions.onGoToAlbum.invoke(song.album) }
-                            )
-                        }
-                        if (song.remote == null && song.artist.isNotBlank() && actions.onGoToArtist != null) {
-                            DropdownMenuItem(
-                                text = { Text("Go to artist") },
-                                onClick = { menu = false; actions.onGoToArtist.invoke(song.artist) }
                             )
                         }
                         DropdownMenuItem(
@@ -375,7 +370,7 @@ fun GroupGrid(
                     ) {
                         Icon(Icons.Default.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         AsyncImage(
-                            model = list.first().artUri,
+                            model = list.first().artworkModel(),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -558,7 +553,7 @@ fun MiniPlayer(
         Column {
             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                ArtThumb(song.artUri, 44)
+                ArtThumb(song.artworkModel(), 44)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(song.title, maxLines = 1, fontWeight = FontWeight.SemiBold)
                     Text(
@@ -673,7 +668,7 @@ fun NowPlayingSheet(
                 ) {
                     Icon(Icons.Default.MusicNote, null, Modifier.size(72.dp), tint = muted)
                     AsyncImage(
-                        model = song.artUri,
+                        model = song.artworkModel(),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -681,7 +676,7 @@ fun NowPlayingSheet(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(song.title, maxLines = 1, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -745,7 +740,24 @@ fun NowPlayingSheet(
                 }
             }
             Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp),
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = { onSeek((position - 10_000L).coerceAtLeast(0L)) }) {
+                    Icon(Icons.Default.Replay10, "Rewind 10 seconds", Modifier.size(22.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("-10s")
+                }
+                Spacer(Modifier.width(24.dp))
+                TextButton(onClick = { onSeek((position + 10_000L).coerceAtMost(duration)) }) {
+                    Text("+10s")
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Default.Forward10, "Forward 10 seconds", Modifier.size(22.dp))
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -780,7 +792,10 @@ fun NowPlayingSheet(
                     }
                 }
                 if (song.remote != null) {
-                    IconButton(onClick = onDownload) {
+                    IconButton(
+                        onClick = onDownload,
+                        enabled = downloadState !is DownloadState.Completed && downloadState !is DownloadState.Running
+                    ) {
                         when (downloadState) {
                             is DownloadState.Running -> CircularProgressIndicator(
                                 progress = { downloadState.progress.coerceIn(0.05f, 1f) },

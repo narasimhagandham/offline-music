@@ -1,14 +1,15 @@
 package com.example.jetnews
 
+import com.example.jetnews.ui.AudioQuality
 import com.example.jetnews.ui.OnlineSource
 import com.example.jetnews.ui.QueueItem
-import com.example.jetnews.ui.SaavnQuality
 import com.example.jetnews.ui.applySaavnQuality
 import com.example.jetnews.ui.buildStableQueueKeys
 import com.example.jetnews.ui.formatFrequencyHz
 import com.example.jetnews.ui.formatTime
 import com.example.jetnews.ui.onlineSongId
 import com.example.jetnews.ui.unescapeHtml
+import com.example.jetnews.ui.upgradeThumbUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -42,8 +43,14 @@ class BeatsHelpersTest {
     @Test
     fun applySaavnQuality_updatesBitrateSuffix() {
         val url = "https://aac.saavncdn.com/123/abc_96.mp4"
-        assertEquals("https://aac.saavncdn.com/123/abc_160.mp4", applySaavnQuality(url, SaavnQuality.MEDIUM))
-        assertEquals("https://aac.saavncdn.com/123/abc_320.mp4", applySaavnQuality(url, SaavnQuality.HIGH))
+        assertEquals("https://aac.saavncdn.com/123/abc_160.mp4", applySaavnQuality(url, AudioQuality.MEDIUM))
+        assertEquals("https://aac.saavncdn.com/123/abc_320.mp4", applySaavnQuality(url, AudioQuality.HIGH))
+    }
+
+    @Test
+    fun upgradeThumbUrl_upscalesGoogleUserContentUrls() {
+        val small = "https://lh3.googleusercontent.com/abc=w60-h60-l90-rj"
+        assertEquals("https://lh3.googleusercontent.com/abc=w544-h544-l90-rj", upgradeThumbUrl(small))
     }
 
     @Test

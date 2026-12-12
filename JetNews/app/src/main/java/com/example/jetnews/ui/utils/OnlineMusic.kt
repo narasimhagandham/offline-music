@@ -10,8 +10,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
+import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.channel.ChannelInfo
@@ -65,8 +65,8 @@ data class ResolvedStream(
 )
 
 sealed interface DownloadOutcome {
-    data class Saved(val message: String) : DownloadOutcome
-    data class AlreadyExists(val message: String) : DownloadOutcome
+    data class Saved(val message: String, val record: DownloadedRecord) : DownloadOutcome
+    data class AlreadyExists(val message: String, val record: DownloadedRecord) : DownloadOutcome
     data class Failed(val reason: String) : DownloadOutcome
 }
 
@@ -96,8 +96,12 @@ fun unescapeHtml(input: String): String =
         .replace("&lt;", "<")
         .replace("&gt;", ">")
 
-fun applySaavnQuality(url: String, quality: SaavnQuality): String =
-    url.replace(Regex("_(96|160|320)\\.mp4"), quality.suffix)
+fun applySaavnQuality(url: String, quality: AudioQuality): String =
+    url.replace(Regex("_(96|160|320)\\.mp4"), quality.saavnSuffix)
+
+fun upgradeThumbUrl(url: String): String = url
+    .replace(Regex("""=w\d+-h\d+[^&\s]*"""), "=w544-h544-l90-rj")
+    .replace(Regex("""=s\d+(-[a-zA-Z0-9-]+)?$"""), "=s544")
 
 const val DOWNLOAD_ART_KEY = "download_art"
 const val ONLINE_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
@@ -152,8 +156,9 @@ class OnlineMusicRepository(private val context: Context) {
     private val streamCache = ConcurrentHashMap<String, CachedStream>()
 
     fun evictStreamCache(source: String?, key: String?) {
-        if (source != null && key != null) {
-            streamCache.remove("$source:$key")
+        if (source == null || key == null) return
+        AudioQuality.entries.forEach { q ->
+            streamCache.remove("$source:$key:${q.name}")
         }
     }
 
@@ -221,10 +226,39 @@ class OnlineMusicRepository(private val context: Context) {
         listOf(YoutubeSearchQueryHandlerFactory.VIDEOS to OnlineKind.VIDEO), limit = 20
     )
 
-    /** Latest videos of a followed channel. Blocking. */
-    fun channelVideos(channel: FollowedChannel): List<OnlineItem> = browse(
-        OnlineItem(OnlineSource.YouTube, OnlineKind.CHANNEL, channel.url, channel.name, "", channel.thumbnail)
-    )
+    /** Latest videos of a followed channel, optionally filtered/queried by language. Blocking. */
+    fun channelVideos(channel: FollowedChannel, language: String? = null): List<OnlineItem> {
+        if (language.isNullOrBlank()) {
+            return browse(
+                OnlineItem(OnlineSource.YouTube, OnlineKind.CHANNEL, channel.url, channel.name, "", channel.thumbnail)
+            )
+        }
+        NewPipeInit.ensure()
+        val service = ServiceList.YouTube
+        val searched = runCatching {
+            val handler = service.searchQHFactory.fromQuery(
+                "${channel.name} $language songs",
+                listOf(YoutubeSearchQueryHandlerFactory.VIDEOS),
+                ""
+            )
+            SearchInfo.getInfo(service, handler).relatedItems
+                .filterIsInstance<StreamInfoItem>()
+                .filter { item ->
+                    val sameChannel = item.uploaderUrl == channel.url ||
+                        item.uploaderName.equals(channel.name, ignoreCase = true)
+                    sameChannel || item.name.contains(language, ignoreCase = true)
+                }
+                .map { it.toOnline(OnlineSource.YouTube, OnlineKind.VIDEO) }
+        }.getOrDefault(emptyList())
+
+        val directMatches = runCatching {
+            browse(
+                OnlineItem(OnlineSource.YouTube, OnlineKind.CHANNEL, channel.url, channel.name, "", channel.thumbnail)
+            ).filter { it.title.contains(language, ignoreCase = true) }
+        }.getOrDefault(emptyList())
+
+        return (searched + directMatches).distinctBy { it.key }
+    }
 
     /** Tracks inside a channel, album or playlist. Blocking. */
     fun browse(item: OnlineItem): List<OnlineItem> {
@@ -243,20 +277,20 @@ class OnlineMusicRepository(private val context: Context) {
         return streams.map { it.toOnline(item.source, trackKind) }
     }
 
-    /** Direct audio stream for playback or downloading. Uses short-lived cache for seeking/replay. */
+    /** Direct audio stream for playback or downloading across all sources, honoring [quality]. */
     fun resolveStream(
         sourceName: String?,
         key: String?,
         remoteUrl: String? = null,
-        saavnQuality: SaavnQuality = SaavnQuality.MEDIUM
+        quality: AudioQuality = AudioQuality.MEDIUM
     ): ResolvedStream? {
         if (sourceName == OnlineSource.JioSaavn.name) {
-            val url = remoteUrl?.takeIf { it.isNotBlank() }?.let { applySaavnQuality(it, saavnQuality) }
-                ?: key?.takeIf { it.isNotBlank() }?.let { fetchSaavnTrackUrl(it, saavnQuality) }
+            val url = remoteUrl?.takeIf { it.isNotBlank() }?.let { applySaavnQuality(it, quality) }
+                ?: key?.takeIf { it.isNotBlank() }?.let { fetchSaavnTrackUrl(it, quality) }
             return url?.let { ResolvedStream(it, "m4a", "audio/mp4") }
         }
         val safeKey = key?.takeIf { it.isNotBlank() } ?: return null
-        val cacheKey = "${sourceName.orEmpty()}:$safeKey"
+        val cacheKey = "${sourceName.orEmpty()}:$safeKey:${quality.name}"
         val now = System.currentTimeMillis()
         streamCache[cacheKey]?.let { cached ->
             if (now - cached.cachedAtMs < STREAM_CACHE_TTL_MS) return cached.stream
@@ -265,11 +299,34 @@ class OnlineMusicRepository(private val context: Context) {
         NewPipeInit.ensure()
         val info = StreamInfo.getInfo(ServiceList.YouTube, safeKey)
         val usable = info.audioStreams.filter { it.isUrl }
-        val best = usable
-            .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
-            .sortedWith(compareByDescending<AudioStream> { it.format?.suffix == "m4a" }.thenByDescending { it.averageBitrate })
-            .firstOrNull() ?: usable.maxByOrNull { it.averageBitrate }
-            ?: return null
+        val progressive = usable.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+        val pool = progressive.ifEmpty { usable }
+        val best = when (quality) {
+            AudioQuality.LOW -> pool
+                .sortedWith(compareBy<AudioStream> { it.averageBitrate }.thenByDescending { it.format?.suffix == "m4a" })
+                .firstOrNull()
+            AudioQuality.MEDIUM -> {
+                val capped = pool.filter { it.averageBitrate in 1..165 }
+                if (capped.isNotEmpty()) {
+                    capped.sortedWith(
+                        compareByDescending<AudioStream> { it.format?.suffix == "m4a" }
+                            .thenByDescending { it.averageBitrate }
+                    ).firstOrNull()
+                } else {
+                    pool.sortedWith(
+                        compareBy<AudioStream> { it.averageBitrate }
+                            .thenByDescending { it.format?.suffix == "m4a" }
+                    ).firstOrNull()
+                }
+            }
+            AudioQuality.HIGH -> pool
+                .sortedWith(
+                    compareByDescending<AudioStream> { it.format?.suffix == "m4a" }
+                        .thenByDescending { it.averageBitrate }
+                )
+                .firstOrNull()
+        } ?: return null
+
         val ext = best.format?.suffix?.lowercase()?.takeIf { it in setOf("m4a", "webm", "ogg", "mp3") } ?: "m4a"
         val mime = when (ext) {
             "webm" -> "audio/webm"
@@ -282,10 +339,10 @@ class OnlineMusicRepository(private val context: Context) {
         return resolved
     }
 
-    fun resolve(song: Song, saavnQuality: SaavnQuality = SaavnQuality.MEDIUM): String? =
-        resolveStream(song.remote, song.remoteKey, song.remoteUrl, saavnQuality)?.url
+    fun resolve(song: Song, quality: AudioQuality = AudioQuality.MEDIUM): String? =
+        resolveStream(song.remote, song.remoteKey, song.remoteUrl, quality)?.url
 
-    private fun fetchSaavnTrackUrl(id: String, quality: SaavnQuality): String? {
+    private fun fetchSaavnTrackUrl(id: String, quality: AudioQuality): String? {
         val json = saavnCall("song.getDetails", "pids=${Uri.encode(id)}")
         val arr = json.optJSONArray("songs") ?: return null
         val encrypted = arr.optJSONObject(0)?.optJSONObject("more_info")?.optString("encrypted_media_url").orEmpty()
@@ -306,13 +363,57 @@ class OnlineMusicRepository(private val context: Context) {
     private fun sanitizedFileBase(title: String): String =
         title.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().take(80).ifEmpty { "track" }
 
-    /** Saves the track to Music/OfflineMusic with progress updates. Blocking. */
+    /** Verifies whether a tracked download still exists on the device (and wasn't deleted externally). */
+    fun isRecordPresentOnDevice(record: DownloadedRecord): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val uri = runCatching { Uri.parse(record.uriString) }.getOrNull()
+            if (uri != null && record.uriString.startsWith("content://")) {
+                val existsByUri = runCatching {
+                    context.contentResolver.query(uri, arrayOf(MediaStore.Audio.Media._ID), null, null, null)
+                        ?.use { it.moveToFirst() } ?: false
+                }.getOrDefault(false)
+                if (existsByUri) return true
+            }
+            if (record.fileName.isNotBlank()) {
+                return queryMusicFileByName(record.fileName) != null
+            }
+            return false
+        } else {
+            val file = File(record.uriString)
+            if (file.exists() && file.length() > 0L) return true
+            val musicFile = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC), record.fileName)
+            return musicFile.exists() && musicFile.length() > 0L
+        }
+    }
+
+    private fun queryMusicFileByName(fileName: String): DownloadedRecord? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        return runCatching {
+            context.contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Audio.Media._ID),
+                "${MediaStore.Audio.Media.DISPLAY_NAME} = ? AND ${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?",
+                arrayOf(fileName, "${Environment.DIRECTORY_MUSIC}%"),
+                null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val id = c.getLong(0)
+                    val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                    DownloadedRecord(0L, id, fileName, uri.toString())
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }
+
+    /** Saves the track directly into Music/ with progress updates. Blocking. */
     fun downloadWithProgress(
         song: Song,
-        saavnQuality: SaavnQuality = SaavnQuality.MEDIUM,
+        quality: AudioQuality = AudioQuality.MEDIUM,
         onProgress: (Float) -> Unit
     ): DownloadOutcome {
-        val stream = resolveStream(song.remote, song.remoteKey, song.remoteUrl, saavnQuality)
+        val stream = resolveStream(song.remote, song.remoteKey, song.remoteUrl, quality)
             ?: return DownloadOutcome.Failed("Couldn't resolve audio stream")
         val baseName = sanitizedFileBase(song.title)
         val fileName = "$baseName.${stream.extension}"
@@ -331,16 +432,9 @@ class OnlineMusicRepository(private val context: Context) {
         onProgress: (Float) -> Unit
     ): DownloadOutcome {
         val resolver = context.contentResolver
-        val relPath = Environment.DIRECTORY_MUSIC + "/OfflineMusic/"
-        val existing = resolver.query(
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-            arrayOf(MediaStore.Audio.Media._ID),
-            "${MediaStore.Audio.Media.DISPLAY_NAME} = ? AND ${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?",
-            arrayOf(fileName, "%OfflineMusic%"),
-            null
-        )?.use { c -> c.moveToFirst() } ?: false
-        if (existing) {
-            return DownloadOutcome.AlreadyExists("\"${song.title}\" is already downloaded")
+        queryMusicFileByName(fileName)?.let { existing ->
+            val rec = existing.copy(songId = song.id)
+            return DownloadOutcome.AlreadyExists("\"${song.title}\" is already in Music", rec)
         }
 
         val values = ContentValues().apply {
@@ -349,7 +443,8 @@ class OnlineMusicRepository(private val context: Context) {
             put(MediaStore.Audio.Media.TITLE, song.title)
             put(MediaStore.Audio.Media.ARTIST, song.artist)
             put(MediaStore.Audio.Media.ALBUM, song.album)
-            put(MediaStore.Audio.Media.RELATIVE_PATH, relPath)
+            put(MediaStore.Audio.Media.IS_MUSIC, 1)
+            put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC)
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
         val target = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
@@ -361,9 +456,19 @@ class OnlineMusicRepository(private val context: Context) {
                     copyWithProgress(input, out, contentLength, onProgress)
                 } ?: error("Cannot open output stream")
             }
-            resolver.update(target, ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
-            song.artUri.takeIf { it != Uri.EMPTY }?.let { saveDownloadArt(ContentUris.parseId(target), it.toString()) }
-            DownloadOutcome.Saved("Saved to Music/OfflineMusic")
+            resolver.update(
+                target,
+                ContentValues().apply {
+                    put(MediaStore.Audio.Media.IS_PENDING, 0)
+                    put(MediaStore.Audio.Media.IS_MUSIC, 1)
+                },
+                null,
+                null
+            )
+            val mediaId = ContentUris.parseId(target)
+            song.artUri.takeIf { it != Uri.EMPTY }?.let { saveDownloadArt(mediaId, it.toString()) }
+            val record = DownloadedRecord(song.id, mediaId, fileName, target.toString())
+            DownloadOutcome.Saved("Saved to Music/$fileName", record)
         } catch (e: Exception) {
             resolver.delete(target, null, null)
             DownloadOutcome.Failed(e.message ?: "Download failed")
@@ -378,12 +483,12 @@ class OnlineMusicRepository(private val context: Context) {
         onProgress: (Float) -> Unit
     ): DownloadOutcome {
         val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
-        val appDir = File(musicDir, "OfflineMusic")
-        val fallbackDir = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "OfflineMusic")
-        val dir = if (appDir.exists() || appDir.mkdirs()) appDir else fallbackDir.apply { mkdirs() }
+        val fallbackDir = context.getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: context.filesDir
+        val dir = if (musicDir.exists() || musicDir.mkdirs()) musicDir else fallbackDir.apply { mkdirs() }
         val outFile = File(dir, fileName)
         if (outFile.exists() && outFile.length() > 0L) {
-            return DownloadOutcome.AlreadyExists("\"${song.title}\" is already downloaded")
+            val rec = DownloadedRecord(song.id, -1L, fileName, outFile.absolutePath)
+            return DownloadOutcome.AlreadyExists("\"${song.title}\" is already in Music", rec)
         }
         return try {
             streamToOutput(stream.url, onProgress) { input, contentLength ->
@@ -392,7 +497,8 @@ class OnlineMusicRepository(private val context: Context) {
                 }
             }
             MediaScannerConnection.scanFile(context, arrayOf(outFile.absolutePath), arrayOf(stream.mimeType), null)
-            DownloadOutcome.Saved("Saved to ${dir.name}/$fileName")
+            val rec = DownloadedRecord(song.id, -1L, fileName, outFile.absolutePath)
+            DownloadOutcome.Saved("Saved to Music/$fileName", rec)
         } catch (e: Exception) {
             outFile.delete()
             DownloadOutcome.Failed(e.message ?: "Download failed")
@@ -439,6 +545,10 @@ class OnlineMusicRepository(private val context: Context) {
 
     fun download(song: Song): Boolean = downloadWithProgress(song) {} is DownloadOutcome.Saved
 
+    private fun List<Image>.bestThumbnailUrl(): String? =
+        maxByOrNull { it.width * it.height }?.url?.let(::upgradeThumbUrl)
+            ?: lastOrNull()?.url?.let(::upgradeThumbUrl)
+
     private fun searchYoutube(
         source: OnlineSource,
         query: String,
@@ -459,12 +569,12 @@ class OnlineMusicRepository(private val context: Context) {
                         is PlaylistInfoItem -> out += OnlineItem(
                             source, if (kind == OnlineKind.ALBUM) OnlineKind.ALBUM else OnlineKind.PLAYLIST,
                             item.url, item.name, item.uploaderName.orEmpty(),
-                            item.thumbnails.firstOrNull()?.url, count = item.streamCount
+                            item.thumbnails.bestThumbnailUrl(), count = item.streamCount
                         )
                         is ChannelInfoItem -> out += OnlineItem(
                             source, OnlineKind.CHANNEL, item.url, item.name,
                             if (item.subscriberCount >= 0) "${item.subscriberCount} subscribers" else "Channel",
-                            item.thumbnails.firstOrNull()?.url
+                            item.thumbnails.bestThumbnailUrl()
                         )
                         else -> Unit
                     }
@@ -483,7 +593,7 @@ class OnlineMusicRepository(private val context: Context) {
         key = url,
         title = name,
         subtitle = uploaderName.orEmpty(),
-        thumbnail = thumbnails.firstOrNull()?.url,
+        thumbnail = thumbnails.bestThumbnailUrl(),
         durationSec = duration.coerceAtLeast(0L),
         published = uploadDate?.offsetDateTime()?.toInstant()?.toEpochMilli() ?: 0L,
         publishedText = textualUploadDate.orEmpty()
@@ -532,9 +642,12 @@ class OnlineMusicRepository(private val context: Context) {
     }
 
     private fun JSONObject.saavnImage(): String? =
-        optString("image").takeIf { it.isNotBlank() }?.replace("150x150", "500x500")?.replace("50x50", "500x500")
+        optString("image").takeIf { it.isNotBlank() }
+            ?.replace("150x150", "500x500")
+            ?.replace("100x100", "500x500")
+            ?.replace("50x50", "500x500")
 
-    private fun decryptSaavnUrl(encrypted: String, quality: SaavnQuality = SaavnQuality.MEDIUM): String? = try {
+    private fun decryptSaavnUrl(encrypted: String, quality: AudioQuality = AudioQuality.MEDIUM): String? = try {
         val cipher = javax.crypto.Cipher.getInstance("DES/ECB/PKCS5Padding")
         cipher.init(
             javax.crypto.Cipher.DECRYPT_MODE,

@@ -16,10 +16,10 @@ enum class ThemeMode(val label: String) {
     AMOLED("AMOLED black")
 }
 
-enum class SaavnQuality(val label: String, val suffix: String) {
-    LOW("96 kbps", "_96.mp4"),
-    MEDIUM("160 kbps", "_160.mp4"),
-    HIGH("320 kbps", "_320.mp4")
+enum class AudioQuality(val label: String, val saavnSuffix: String, val targetKbps: Int) {
+    LOW("Low (96 kbps)", "_96.mp4", 96),
+    MEDIUM("Medium (160 kbps)", "_160.mp4", 160),
+    HIGH("High (320 kbps)", "_320.mp4", 320)
 }
 
 data class AppSettings(
@@ -32,7 +32,7 @@ data class AppSettings(
     val lowPower: Boolean = false,
     val reduceAnimations: Boolean = false,
     val offlineSongs: Boolean = true,
-    val saavnQuality: SaavnQuality = SaavnQuality.MEDIUM,
+    val audioQuality: AudioQuality = AudioQuality.MEDIUM,
     val musicLanguages: Set<String> = emptySet(),
     val followedChannels: List<FollowedChannel> = emptyList()
 )
@@ -72,6 +72,7 @@ class SettingsStore(context: Context) {
 
     fun load(): AppSettings {
         val d = AppSettings()
+        val rawQuality = prefs.getString("audio_quality", null) ?: prefs.getString("saavn_quality", null)
         return AppSettings(
             theme = runCatching { ThemeMode.valueOf(prefs.getString("theme", null).orEmpty()) }.getOrDefault(d.theme),
             dynamicColor = prefs.getBoolean("dynamic_color", d.dynamicColor),
@@ -83,8 +84,8 @@ class SettingsStore(context: Context) {
             lowPower = prefs.getBoolean("low_power", d.lowPower),
             reduceAnimations = prefs.getBoolean("reduce_animations", d.reduceAnimations),
             offlineSongs = prefs.getBoolean("offline_songs", d.offlineSongs),
-            saavnQuality = runCatching { SaavnQuality.valueOf(prefs.getString("saavn_quality", null).orEmpty()) }
-                .getOrDefault(d.saavnQuality),
+            audioQuality = runCatching { AudioQuality.valueOf(rawQuality.orEmpty()) }
+                .getOrDefault(d.audioQuality),
             musicLanguages = prefs.getStringSet("music_languages", emptySet())?.toSet() ?: emptySet(),
             followedChannels = decodeChannels(prefs.getString("followed_channels", null))
         )
@@ -101,7 +102,7 @@ class SettingsStore(context: Context) {
             .putBoolean("low_power", s.lowPower)
             .putBoolean("reduce_animations", s.reduceAnimations)
             .putBoolean("offline_songs", s.offlineSongs)
-            .putString("saavn_quality", s.saavnQuality.name)
+            .putString("audio_quality", s.audioQuality.name)
             .putStringSet("music_languages", s.musicLanguages)
             .putString("followed_channels", encodeChannels(s.followedChannels))
             .apply()

@@ -23,6 +23,9 @@ private const val EXTRA_PUBLISHED = "beats_published"
 private const val EXTRA_PUBLISHED_TEXT = "beats_published_text"
 private const val EXTRA_FOLDER = "beats_folder"
 
+/** Wrapper model so Coil loads high-resolution embedded art for local audio tracks. */
+data class LocalSongArt(val songUri: Uri, val fallbackArtUri: Uri)
+
 // --- DATA MODELS ---
 data class Song(
     val id: Long,
@@ -40,6 +43,19 @@ data class Song(
     val remote: String? = null,
     val remoteKey: String = "",
     val remoteUrl: String? = null
+)
+
+fun Song.artworkModel(): Any = when {
+    artUri.scheme == "http" || artUri.scheme == "https" -> artUri
+    remote == null && uri != Uri.EMPTY -> LocalSongArt(uri, artUri)
+    else -> artUri
+}
+
+data class DownloadedRecord(
+    val songId: Long,
+    val mediaId: Long,
+    val fileName: String,
+    val uriString: String
 )
 
 data class Playlist(val id: String, val name: String, val songIds: List<Long>)
@@ -73,7 +89,6 @@ class SongActions(
     val onAddToPlaylist: (Song) -> Unit,
     val onShare: (Song) -> Unit = {},
     val onGoToAlbum: ((String) -> Unit)? = null,
-    val onGoToArtist: ((String) -> Unit)? = null,
     val onDeleteLocal: ((Song) -> Unit)? = null
 )
 
@@ -208,7 +223,7 @@ class MusicRepository(private val context: Context) {
     }
 }
 
-// --- PERSISTENCE: favorites, playlists, play history, last queue, playback modes ---
+// --- PERSISTENCE: favorites, playlists, play history, downloads, last queue, playback modes ---
 class MusicStore(context: Context) {
     private val prefs = context.getSharedPreferences("music_prefs", Context.MODE_PRIVATE)
 
@@ -273,6 +288,39 @@ class MusicStore(context: Context) {
 
     fun saveOnlineCatalog(songs: List<Song>) {
         saveOnlineFavorites(songs.distinctBy { it.id }.takeLast(500), "online_catalog")
+    }
+
+    fun loadDownloadedRecords(): Map<Long, DownloadedRecord> {
+        val raw = prefs.getString("downloaded_records", null) ?: return emptyMap()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val songId = o.optLong("songId", 0L)
+                if (songId == 0L) return@mapNotNull null
+                val rec = DownloadedRecord(
+                    songId = songId,
+                    mediaId = o.optLong("mediaId", -1L),
+                    fileName = o.optString("fileName"),
+                    uriString = o.optString("uri")
+                )
+                songId to rec
+            }.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveDownloadedRecords(records: Map<Long, DownloadedRecord>) {
+        val arr = JSONArray()
+        records.values.forEach { r ->
+            arr.put(
+                JSONObject()
+                    .put("songId", r.songId)
+                    .put("mediaId", r.mediaId)
+                    .put("fileName", r.fileName)
+                    .put("uri", r.uriString)
+            )
+        }
+        prefs.edit().putString("downloaded_records", arr.toString()).apply()
     }
 
     fun loadPlaylists(): List<Playlist> {
