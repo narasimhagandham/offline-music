@@ -1101,55 +1101,49 @@ fun NowPlayingSheet(
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(14.dp))
 
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                            if (song.remote != null) {
-                                val dlEnabled = downloadState !is DownloadState.Completed && downloadState !is DownloadState.Running
-                                IconButton(
-                                    onClick = onDownload,
-                                    enabled = dlEnabled,
-                                    modifier = Modifier.size(42.dp)
-                                ) {
-                                    when (downloadState) {
-                                        is DownloadState.Running -> CircularProgressIndicator(
-                                            progress = { downloadState.progress.coerceIn(0.05f, 1f) },
-                                            modifier = Modifier.size(20.dp),
-                                            strokeWidth = 2.dp
-                                        )
-                                        is DownloadState.Completed -> Icon(
-                                            Icons.Default.CheckCircle,
-                                            "Downloaded",
-                                            tint = accent,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                        else -> Icon(
-                                            Icons.Default.Download,
-                                            "Download",
-                                            tint = muted,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
+                        if (song.remote != null) {
+                            val dlEnabled = downloadState !is DownloadState.Completed && downloadState !is DownloadState.Running
+                            IconButton(
+                                onClick = onDownload,
+                                enabled = dlEnabled,
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                when (downloadState) {
+                                    is DownloadState.Running -> CircularProgressIndicator(
+                                        progress = { downloadState.progress.coerceIn(0.05f, 1f) },
+                                        modifier = Modifier.size(22.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    is DownloadState.Completed -> Icon(
+                                        Icons.Default.CheckCircle,
+                                        "Downloaded",
+                                        tint = accent,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    else -> Icon(
+                                        Icons.Default.Download,
+                                        "Download",
+                                        tint = muted,
+                                        modifier = Modifier.size(24.dp)
+                                    )
                                 }
                             }
                         }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(onClick = onEqualizer, modifier = Modifier.size(42.dp)) {
-                                Icon(Icons.Default.Equalizer, "Equalizer", tint = muted, modifier = Modifier.size(22.dp))
-                            }
-                            IconButton(onClick = onShare, modifier = Modifier.size(42.dp)) {
-                                Icon(Icons.Default.Share, "Share", tint = muted, modifier = Modifier.size(22.dp))
-                            }
-                            IconButton(onClick = onQueue, modifier = Modifier.size(42.dp)) {
-                                Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = muted, modifier = Modifier.size(22.dp))
-                            }
+                        IconButton(onClick = onEqualizer, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Default.Equalizer, "Equalizer", tint = muted, modifier = Modifier.size(24.dp))
+                        }
+                        IconButton(onClick = onShare, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Default.Share, "Share", tint = muted, modifier = Modifier.size(24.dp))
+                        }
+                        IconButton(onClick = onQueue, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = muted, modifier = Modifier.size(24.dp))
                         }
                     }
                 }
