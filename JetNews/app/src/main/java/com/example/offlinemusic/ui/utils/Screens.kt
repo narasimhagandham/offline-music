@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,10 +29,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -625,9 +628,33 @@ fun QueueScreen(
         }
     ) {
         if (items.isEmpty()) {
-            Text("The queue is empty", Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(
+                Modifier.align(Alignment.Center).padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.QueueMusic,
+                            null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("The queue is empty", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         } else {
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 itemsIndexed(items, key = { i, _ -> keys[i] }) { i, item ->
                     val current = i == currentIndex
                     val sub = if (item.duration > 0L) {
@@ -635,28 +662,34 @@ fun QueueScreen(
                     } else {
                         item.artist
                     }
-                    ListItem(
-                        modifier = Modifier.clickable { onPlayAt(i) },
-                        colors = if (current) {
-                            ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (current) {
+                            MaterialTheme.colorScheme.secondaryContainer
                         } else {
-                            ListItemDefaults.colors()
+                            MaterialTheme.colorScheme.surfaceContainerLow
                         },
-                        leadingContent = { ArtThumb(item.art, 48) },
-                        headlineContent = { Text(item.title, maxLines = 1, fontWeight = if (current) FontWeight.Bold else null) },
-                        supportingContent = { Text(sub, maxLines = 1) },
-                        trailingContent = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { onMove(i, i - 1) }, enabled = i > 0) {
-                                    Icon(Icons.Default.KeyboardArrowUp, "Move up")
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        ListItem(
+                            modifier = Modifier.clickable { onPlayAt(i) },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            leadingContent = { ArtThumb(item.art, 48) },
+                            headlineContent = { Text(item.title, maxLines = 1, fontWeight = if (current) FontWeight.Bold else null) },
+                            supportingContent = { Text(sub, maxLines = 1) },
+                            trailingContent = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { onMove(i, i - 1) }, enabled = i > 0) {
+                                        Icon(Icons.Default.KeyboardArrowUp, "Move up")
+                                    }
+                                    IconButton(onClick = { onMove(i, i + 1) }, enabled = i < items.size - 1) {
+                                        Icon(Icons.Default.KeyboardArrowDown, "Move down")
+                                    }
+                                    IconButton(onClick = { onRemove(i) }) { Icon(Icons.Default.Remove, "Remove") }
                                 }
-                                IconButton(onClick = { onMove(i, i + 1) }, enabled = i < items.size - 1) {
-                                    Icon(Icons.Default.KeyboardArrowDown, "Move down")
-                                }
-                                IconButton(onClick = { onRemove(i) }) { Icon(Icons.Default.Remove, "Remove") }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -682,63 +715,90 @@ fun DownloadsScreen(
         }
     ) {
         if (entries.isEmpty()) {
-            Text(
-                "No downloads yet",
-                Modifier.align(Alignment.Center),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Column(
+                Modifier.align(Alignment.Center).padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Download,
+                            null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("No downloads yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         } else {
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 items(entries, key = { it.song.id }) { entry ->
                     val state = entry.state
-                    ListItem(
-                        leadingContent = { ArtThumb(entry.song.artworkModel(), 48) },
-                        headlineContent = { Text(entry.song.title, maxLines = 1) },
-                        supportingContent = {
-                            Column {
-                                when (state) {
-                                    is DownloadState.Running -> {
-                                        Text("Downloading ${(state.progress * 100).toInt()}%")
-                                        Spacer(Modifier.height(4.dp))
-                                        LinearProgressIndicator(
-                                            progress = { state.progress.coerceIn(0f, 1f) },
-                                            modifier = Modifier.fillMaxWidth()
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        ListItem(
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            leadingContent = { ArtThumb(entry.song.artworkModel(), 48) },
+                            headlineContent = { Text(entry.song.title, maxLines = 1, fontWeight = FontWeight.Medium) },
+                            supportingContent = {
+                                Column {
+                                    when (state) {
+                                        is DownloadState.Running -> {
+                                            Text("Downloading ${(state.progress * 100).toInt()}%")
+                                            Spacer(Modifier.height(4.dp))
+                                            LinearProgressIndicator(
+                                                progress = { state.progress.coerceIn(0f, 1f) },
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                        is DownloadState.Completed -> Text(state.message, maxLines = 1)
+                                        is DownloadState.Failed -> Text(
+                                            state.message,
+                                            maxLines = 1,
+                                            color = MaterialTheme.colorScheme.error
                                         )
                                     }
-                                    is DownloadState.Completed -> Text(state.message, maxLines = 1)
-                                    is DownloadState.Failed -> Text(
-                                        state.message,
-                                        maxLines = 1,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
                                 }
-                            }
-                        },
-                        trailingContent = {
-                            when (state) {
-                                is DownloadState.Running -> IconButton(onClick = { onCancel(entry.song.id) }) {
-                                    Icon(Icons.Default.Close, "Cancel")
-                                }
-                                is DownloadState.Completed -> Icon(
-                                    Icons.Default.CheckCircle,
-                                    "Downloaded",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                is DownloadState.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Default.ErrorOutline,
-                                        "Failed",
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(18.dp)
+                            },
+                            trailingContent = {
+                                when (state) {
+                                    is DownloadState.Running -> IconButton(onClick = { onCancel(entry.song.id) }) {
+                                        Icon(Icons.Default.Close, "Cancel")
+                                    }
+                                    is DownloadState.Completed -> Icon(
+                                        Icons.Default.CheckCircle,
+                                        "Downloaded",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
                                     )
-                                    IconButton(onClick = { onRetry(entry.song) }) {
-                                        Icon(Icons.Default.Refresh, "Retry")
+                                    is DownloadState.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Default.ErrorOutline,
+                                            "Failed",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        IconButton(onClick = { onRetry(entry.song) }) {
+                                            Icon(Icons.Default.Refresh, "Retry")
+                                        }
                                     }
                                 }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }

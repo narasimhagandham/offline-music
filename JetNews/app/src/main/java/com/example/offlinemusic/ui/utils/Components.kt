@@ -59,11 +59,14 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,7 +76,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -89,7 +91,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -289,21 +290,42 @@ fun SongList(
             }
             if (songs.isEmpty()) {
                 item {
-                    Text(
-                        emptyText,
+                    Column(
                         Modifier.fillMaxWidth().padding(32.dp),
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.size(64.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.MusicNote,
+                                    null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            emptyText,
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             } else {
                 item {
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = onShuffle,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
                     ) {
                         Icon(Icons.Default.Shuffle, null)
-                        Text("  Shuffle ${songs.size} songs")
+                        Spacer(Modifier.width(8.dp))
+                        Text("Shuffle ${songs.size} songs")
                     }
                 }
                 items(songs, key = { it.id }) { song ->
@@ -375,54 +397,60 @@ fun GroupGrid(
         ) {
             items(groups, key = { it.first }) { (name, list) ->
                 var menu by remember { mutableStateOf(false) }
-                Column(
-                    Modifier.clickable { selected = name },
-                    horizontalAlignment = Alignment.CenterHorizontally
+                Card(
+                    onClick = { selected = name },
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                 ) {
-                    Box(
-                        Modifier.fillMaxWidth().aspectRatio(1f)
-                            .clip(if (round) CircleShape else RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentAlignment = Alignment.Center
+                    Column(
+                        Modifier.padding(10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(Icons.Default.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        AsyncImage(
-                            model = list.first().artworkModel(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(name, maxLines = 1, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "${list.size} songs",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Box(
+                            Modifier.fillMaxWidth().aspectRatio(1f)
+                                .clip(if (round) CircleShape else RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            AsyncImage(
+                                model = list.first().artworkModel(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
-                        Box {
-                            IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.MoreVert, "More", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(name, maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "${list.size} songs",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Play now") },
-                                    onClick = { menu = false; actions.onPlayNowAll(list) }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Play next") },
-                                    onClick = { menu = false; actions.onPlayNextAll(list) }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Add to queue") },
-                                    onClick = { menu = false; actions.onAddAllToQueue(list) }
-                                )
+                            Box {
+                                IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Default.MoreVert, "More", modifier = Modifier.size(18.dp))
+                                }
+                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text("Play now") },
+                                        onClick = { menu = false; actions.onPlayNowAll(list) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Play next") },
+                                        onClick = { menu = false; actions.onPlayNextAll(list) }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Add to queue") },
+                                        onClick = { menu = false; actions.onAddAllToQueue(list) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -497,51 +525,99 @@ fun PlaylistList(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("No playlists yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.size(72.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.QueueMusic,
+                            null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Text("No playlists yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Save your favorite mixes and queues here",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(16.dp))
                 Button(onClick = onCreate) {
                     Icon(Icons.Default.Add, null)
-                    Text("  New playlist")
+                    Spacer(Modifier.width(8.dp))
+                    Text("New playlist")
                 }
             }
         } else {
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 items(playlists, key = { it.id }) { pl ->
                     val plSongs = pl.songIds.mapNotNull { songsById[it] }
                     var menu by remember { mutableStateOf(false) }
-                    ListItem(
-                        modifier = Modifier.clickable { selectedId = pl.id },
-                        leadingContent = { Icon(Icons.AutoMirrored.Filled.QueueMusic, null) },
-                        headlineContent = { Text(pl.name, maxLines = 1) },
-                        supportingContent = { Text("${plSongs.size} songs") },
-                        trailingContent = {
-                            Box {
-                                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
-                                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                    DropdownMenuItem(
-                                        text = { Text("Play now") },
-                                        onClick = { menu = false; actions.onPlayNowAll(plSongs) }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Play next") },
-                                        onClick = { menu = false; actions.onPlayNextAll(plSongs) }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Add to queue") },
-                                        onClick = { menu = false; actions.onAddAllToQueue(plSongs) }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Rename") },
-                                        onClick = { menu = false; renaming = pl }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Delete") },
-                                        onClick = { menu = false; onDelete(pl.id) }
-                                    )
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        ListItem(
+                            modifier = Modifier.clickable { selectedId = pl.id },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            leadingContent = {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.QueueMusic,
+                                            null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
+                            },
+                            headlineContent = { Text(pl.name, maxLines = 1, fontWeight = FontWeight.SemiBold) },
+                            supportingContent = { Text("${plSongs.size} songs") },
+                            trailingContent = {
+                                Box {
+                                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
+                                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text("Play now") },
+                                            onClick = { menu = false; actions.onPlayNowAll(plSongs) }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Play next") },
+                                            onClick = { menu = false; actions.onPlayNextAll(plSongs) }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Add to queue") },
+                                            onClick = { menu = false; actions.onAddAllToQueue(plSongs) }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Rename") },
+                                            onClick = { menu = false; renaming = pl }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Delete") },
+                                            onClick = { menu = false; onDelete(pl.id) }
+                                        )
+                                    }
                                 }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -779,37 +855,37 @@ fun NowPlayingSheet(
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
         containerColor = topTint
     ) {
-        Column(
+        BoxWithConstraints(
             Modifier
                 .fillMaxSize()
                 .background(Brush.verticalGradient(listOf(topTint, baseBg)))
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(top = 10.dp, bottom = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(top = 10.dp, bottom = 16.dp)
         ) {
-            Box(
-                Modifier
-                    .width(38.dp)
-                    .height(4.dp)
-                    .clip(CircleShape)
-                    .background(muted.copy(alpha = 0.45f))
-            )
-            Spacer(Modifier.height(12.dp))
-            if (showLyrics) {
-                LyricsPanel(
-                    state = lyricsState,
-                    positionMs = position,
-                    onSeek = onSeek,
-                    modifier = Modifier.weight(1f).fillMaxWidth()
+            val reservedForControls = if (showSeek10s) 320.dp else 270.dp
+            val artSize = minOf(maxWidth, (maxHeight - reservedForControls).coerceAtLeast(180.dp))
+            Column(
+                Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    Modifier
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(muted.copy(alpha = 0.45f))
                 )
-            } else {
-                var artDrag by remember { mutableFloatStateOf(0f) }
-                BoxWithConstraints(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentAlignment = BiasAlignment(0f, -0.45f)
-                ) {
-                    val artSize = minOf(maxWidth, maxHeight)
+                Spacer(Modifier.height(12.dp))
+                if (showLyrics) {
+                    LyricsPanel(
+                        state = lyricsState,
+                        positionMs = position,
+                        onSeek = onSeek,
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    )
+                } else {
+                    var artDrag by remember { mutableFloatStateOf(0f) }
                     Surface(
                         shape = RoundedCornerShape(if (settings.lowPower) 12.dp else 28.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -838,169 +914,173 @@ fun NowPlayingSheet(
                         }
                     }
                 }
-            }
 
-            Spacer(Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(song.title, maxLines = 1, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(song.artist, maxLines = 1, color = muted)
-                }
-                if (isYtTrack && availableAudioTracks.isNotEmpty()) {
-                    Box {
-                        Row(
-                            Modifier.clickable { langMenu = true }.padding(horizontal = 6.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Language, "Audio language", tint = accent, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(3.dp))
-                            Text(
-                                if (activeAudioLang == "original") "ORIG" else activeAudioLang.uppercase(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = accent,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        DropdownMenu(expanded = langMenu, onDismissRequest = { langMenu = false }) {
-                            availableAudioTracks.forEach { track ->
-                                DropdownMenuItem(
-                                    text = { Text(track.label) },
-                                    leadingIcon = {
-                                        if (activeAudioLang.equals(track.code, ignoreCase = true)) {
-                                            Icon(Icons.Default.Check, null)
-                                        }
-                                    },
-                                    onClick = {
-                                        langMenu = false
-                                        onSelectAudioLanguage(track.code)
-                                    }
+                Spacer(Modifier.height(18.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(song.title, maxLines = 1, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(song.artist, maxLines = 1, color = muted)
+                    }
+                    if (isYtTrack && availableAudioTracks.isNotEmpty()) {
+                        Box {
+                            Row(
+                                Modifier.clickable { langMenu = true }.padding(horizontal = 6.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Language, "Audio language", tint = accent, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    if (activeAudioLang == "original") "ORIG" else activeAudioLang.uppercase(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent,
+                                    fontWeight = FontWeight.Bold
                                 )
+                            }
+                            DropdownMenu(expanded = langMenu, onDismissRequest = { langMenu = false }) {
+                                availableAudioTracks.forEach { track ->
+                                    DropdownMenuItem(
+                                        text = { Text(track.label) },
+                                        leadingIcon = {
+                                            if (activeAudioLang.equals(track.code, ignoreCase = true)) {
+                                                Icon(Icons.Default.Check, null)
+                                            }
+                                        },
+                                        onClick = {
+                                            langMenu = false
+                                            onSelectAudioLanguage(track.code)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
-                }
-                IconButton(onClick = { showLyrics = !showLyrics }) {
-                    Icon(Icons.Default.Lyrics, "Lyrics", tint = if (showLyrics) accent else muted)
-                }
-                IconButton(onClick = onFavorite) {
-                    Icon(
-                        if (song.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        "Favorite",
-                        tint = if (song.isFavorite) accent else muted
-                    )
-                }
-            }
-            Slider(
-                value = shownPos.coerceIn(0f, duration.toFloat()),
-                onValueChange = { dragging = it },
-                onValueChangeFinished = {
-                    dragging?.let { onSeek(it.toLong()) }
-                    dragging = null
-                },
-                valueRange = 0f..duration.toFloat()
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatTime(shownPos.toLong()), style = MaterialTheme.typography.labelMedium)
-                Text(formatTime(duration), style = MaterialTheme.typography.labelMedium)
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (song.remote != null) {
-                    val dlEnabled = downloadState !is DownloadState.Completed && downloadState !is DownloadState.Running
-                    Box(
-                        Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable(enabled = dlEnabled, onClick = onDownload),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        when (downloadState) {
-                            is DownloadState.Running -> CircularProgressIndicator(
-                                progress = { downloadState.progress.coerceIn(0.05f, 1f) },
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp
-                            )
-                            is DownloadState.Completed -> Icon(Icons.Default.CheckCircle, "Downloaded", tint = accent, modifier = Modifier.size(22.dp))
-                            else -> Icon(Icons.Default.Download, "Download", tint = muted, modifier = Modifier.size(22.dp))
-                        }
+                    IconButton(onClick = { showLyrics = !showLyrics }) {
+                        Icon(Icons.Default.Lyrics, "Lyrics", tint = if (showLyrics) accent else muted)
                     }
-                } else {
-                    Spacer(Modifier.size(32.dp))
+                    IconButton(onClick = onFavorite) {
+                        Icon(
+                            if (song.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            "Favorite",
+                            tint = if (song.isFavorite) accent else muted
+                        )
+                    }
                 }
-                Box(
-                    Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onShuffle),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.Shuffle, "Shuffle", tint = if (shuffle) accent else muted, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.height(4.dp))
+                Slider(
+                    value = shownPos.coerceIn(0f, duration.toFloat()),
+                    onValueChange = { dragging = it },
+                    onValueChangeFinished = {
+                        dragging?.let { onSeek(it.toLong()) }
+                        dragging = null
+                    },
+                    valueRange = 0f..duration.toFloat()
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(formatTime(shownPos.toLong()), style = MaterialTheme.typography.labelMedium)
+                    Text(formatTime(duration), style = MaterialTheme.typography.labelMedium)
                 }
-                Box(
-                    Modifier.size(46.dp).clip(CircleShape).clickable(onClick = onPrev),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(38.dp))
-                }
-                FilledIconButton(
-                    onClick = onToggle,
-                    modifier = Modifier.size(width = 92.dp, height = 72.dp),
-                    shape = if (isPlaying) RoundedCornerShape(24.dp) else CircleShape,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    )
-                ) {
-                    Icon(
-                        if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        if (isPlaying) "Pause" else "Play",
-                        Modifier.size(40.dp)
-                    )
-                }
-                Box(
-                    Modifier.size(46.dp).clip(CircleShape).clickable(onClick = onNext),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.SkipNext, "Next", Modifier.size(38.dp))
-                }
-                Box(
-                    Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onRepeat),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                        "Repeat",
-                        tint = if (repeatMode == Player.REPEAT_MODE_OFF) muted else accent,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                Box(
-                    Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onQueue),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = muted, modifier = Modifier.size(22.dp))
-                }
-            }
-            if (showSeek10s) {
+                Spacer(Modifier.height(10.dp))
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.Center,
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = { onSeek((position - 10_000L).coerceAtLeast(0L)) }) {
-                        Icon(Icons.Default.Replay10, "Rewind 10 seconds", Modifier.size(22.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("-10s")
+                    if (song.remote != null) {
+                        val dlEnabled = downloadState !is DownloadState.Completed && downloadState !is DownloadState.Running
+                        Box(
+                            Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = dlEnabled, onClick = onDownload),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when (downloadState) {
+                                is DownloadState.Running -> CircularProgressIndicator(
+                                    progress = { downloadState.progress.coerceIn(0.05f, 1f) },
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                is DownloadState.Completed -> Icon(Icons.Default.CheckCircle, "Downloaded", tint = accent, modifier = Modifier.size(22.dp))
+                                else -> Icon(Icons.Default.Download, "Download", tint = muted, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                    } else {
+                        Spacer(Modifier.size(32.dp))
                     }
-                    Spacer(Modifier.width(12.dp))
-                    TextSpeed(speed, onSpeed)
-                    Spacer(Modifier.width(12.dp))
-                    TextButton(onClick = { onSeek((position + 10_000L).coerceAtMost(duration)) }) {
-                        Text("+10s")
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Default.Forward10, "Forward 10 seconds", Modifier.size(22.dp))
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onShuffle),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.Shuffle, "Shuffle", tint = if (shuffle) accent else muted, modifier = Modifier.size(24.dp))
                     }
+                    Box(
+                        Modifier.size(46.dp).clip(CircleShape).clickable(onClick = onPrev),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(38.dp))
+                    }
+                    FilledIconButton(
+                        onClick = onToggle,
+                        modifier = Modifier.size(width = 92.dp, height = 72.dp),
+                        shape = if (isPlaying) RoundedCornerShape(24.dp) else CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Icon(
+                            if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            if (isPlaying) "Pause" else "Play",
+                            Modifier.size(40.dp)
+                        )
+                    }
+                    Box(
+                        Modifier.size(46.dp).clip(CircleShape).clickable(onClick = onNext),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.SkipNext, "Next", Modifier.size(38.dp))
+                    }
+                    Box(
+                        Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onRepeat),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                            "Repeat",
+                            tint = if (repeatMode == Player.REPEAT_MODE_OFF) muted else accent,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Box(
+                        Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onQueue),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = muted, modifier = Modifier.size(22.dp))
+                    }
+                }
+                if (showSeek10s) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { onSeek((position - 10_000L).coerceAtLeast(0L)) }) {
+                            Icon(Icons.Default.Replay10, "Rewind 10 seconds", Modifier.size(22.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("-10s")
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        TextSpeed(speed, onSpeed)
+                        Spacer(Modifier.width(12.dp))
+                        TextButton(onClick = { onSeek((position + 10_000L).coerceAtMost(duration)) }) {
+                            Text("+10s")
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.Default.Forward10, "Forward 10 seconds", Modifier.size(22.dp))
+                        }
+                    }
+                }
+                if (!showLyrics) {
+                    Spacer(Modifier.weight(1f))
                 }
             }
         }

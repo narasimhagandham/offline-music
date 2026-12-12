@@ -44,6 +44,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.outlined.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Check
@@ -51,15 +52,20 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Subscriptions
+import androidx.compose.material.icons.outlined.Album
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -607,16 +613,17 @@ fun MusicContent(
                     }
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                         visibleTabs.forEach { t ->
+                            val selected = vm.tab == t
                             val icon = when (t) {
-                                AppTab.DISCOVER -> Icons.Default.Language
-                                AppTab.FOLLOWING -> Icons.Default.Subscriptions
-                                AppTab.SONGS -> Icons.Default.MusicNote
-                                AppTab.ALBUMS -> Icons.Default.Album
-                                AppTab.FAVORITES -> Icons.Default.Favorite
-                                AppTab.PLAYLISTS -> Icons.AutoMirrored.Filled.QueueMusic
+                                AppTab.DISCOVER -> if (selected) Icons.Default.Explore else Icons.Outlined.Explore
+                                AppTab.FOLLOWING -> if (selected) Icons.Default.Subscriptions else Icons.Outlined.Subscriptions
+                                AppTab.SONGS -> if (selected) Icons.Default.MusicNote else Icons.Outlined.MusicNote
+                                AppTab.ALBUMS -> if (selected) Icons.Default.Album else Icons.Outlined.Album
+                                AppTab.FAVORITES -> if (selected) Icons.Default.Favorite else Icons.Default.FavoriteBorder
+                                AppTab.PLAYLISTS -> if (selected) Icons.AutoMirrored.Filled.QueueMusic else Icons.AutoMirrored.Outlined.QueueMusic
                             }
                             NavigationBarItem(
-                                selected = vm.tab == t,
+                                selected = selected,
                                 onClick = { vm.tab = t },
                                 icon = { Icon(icon, t.label) },
                                 label = {
