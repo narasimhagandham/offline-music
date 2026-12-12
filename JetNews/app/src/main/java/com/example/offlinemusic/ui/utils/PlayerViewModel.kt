@@ -181,7 +181,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val prevId = currentId
             val id = mediaItem?.mediaId?.toLongOrNull()
+            if (id != prevId || mediaItem == null) {
+                controller?.takeIf { it.playbackParameters.speed != 1f }?.setPlaybackSpeed(1f)
+                speed = 1f
+            }
             currentId = id
             position = 0L
             if (id != null && reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
@@ -545,6 +550,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val startIndex = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
         val items = list.map { it.toMediaItem() }
         playingFromFollowing = fromFollowing
+        if (ctrl.playbackParameters.speed != 1f) ctrl.setPlaybackSpeed(1f)
+        speed = 1f
         ctrl.setMediaItems(items, startIndex, 0L)
         ctrl.prepare()
         ctrl.play()
@@ -811,10 +818,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun clearQueue() {
-        controller?.clearMediaItems()
+        controller?.let {
+            if (it.playbackParameters.speed != 1f) it.setPlaybackSpeed(1f)
+            it.clearMediaItems()
+        }
         playingFromFollowing = false
         currentId = null
         position = 0L
+        speed = 1f
         store.clearQueue()
     }
 

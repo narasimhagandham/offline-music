@@ -10,14 +10,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -227,100 +230,145 @@ fun EqualizerScreen(onBack: () -> Unit) {
             }
         }
     ) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Enable equalizer",
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Switch(checked = s.enabled, onCheckedChange = {
-                    AudioFx.update(s.copy(enabled = it))
-                    AudioFx.persist()
-                })
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Enable equalizer",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            if (s.enabled) "Active (${s.preset})" else "Bypassed",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = s.enabled, onCheckedChange = {
+                        AudioFx.update(s.copy(enabled = it))
+                        AudioFx.persist()
+                    })
+                }
             }
             if (info == null) {
-                Spacer(Modifier.height(24.dp))
-                Text(
-                    "The equalizer isn't available yet. Start playing a song and come back.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "The equalizer isn't available yet. Start playing a song and come back.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                }
                 return@Column
             }
             val bands = if (s.bands.size == info.bandCount) s.bands else List(info.bandCount) { 0 }
 
-            Spacer(Modifier.height(12.dp))
-            Text("Presets", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                AudioFx.presets.keys.forEach { name ->
-                    FilterChip(
-                        selected = s.preset == name,
-                        onClick = {
-                            AudioFx.update(s.copy(enabled = true, bands = AudioFx.presetLevels(name, info), preset = name))
-                            AudioFx.persist()
-                        },
-                        label = { Text(name) }
-                    )
+                Column(Modifier.padding(16.dp)) {
+                    Text("Presets", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AudioFx.presets.keys.forEach { name ->
+                            FilterChip(
+                                selected = s.preset == name,
+                                onClick = {
+                                    AudioFx.update(s.copy(enabled = true, bands = AudioFx.presetLevels(name, info), preset = name))
+                                    AudioFx.persist()
+                                },
+                                label = { Text(name) }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Text("Frequency bands", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(4.dp))
+                    bands.forEachIndexed { i, level ->
+                        val hz = info.centerFreqsHz.getOrNull(i) ?: 0
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                formatFrequencyHz(hz),
+                                Modifier.padding(end = 8.dp).weight(0.25f),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Slider(
+                                value = level.toFloat(),
+                                onValueChange = {
+                                    val updated = bands.toMutableList().also { list -> list[i] = it.toInt() }
+                                    AudioFx.update(s.copy(enabled = true, bands = updated, preset = "Custom"))
+                                },
+                                onValueChangeFinished = { AudioFx.persist() },
+                                valueRange = info.minLevel.toFloat()..info.maxLevel.toFloat(),
+                                modifier = Modifier.weight(0.55f)
+                            )
+                            Text(
+                                "%+.1f dB".format(level / 100f),
+                                Modifier.weight(0.25f),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
-            Text("Bands", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-            bands.forEachIndexed { i, level ->
-                val hz = info.centerFreqsHz.getOrNull(i) ?: 0
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        formatFrequencyHz(hz),
-                        Modifier.padding(end = 8.dp).weight(0.25f),
-                        style = MaterialTheme.typography.labelLarge
-                    )
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Effects", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(10.dp))
+                    Text("Bass boost (${s.bass / 10}%)", style = MaterialTheme.typography.labelLarge)
                     Slider(
-                        value = level.toFloat(),
-                        onValueChange = {
-                            val updated = bands.toMutableList().also { list -> list[i] = it.toInt() }
-                            AudioFx.update(s.copy(enabled = true, bands = updated, preset = "Custom"))
-                        },
+                        value = s.bass.toFloat(),
+                        onValueChange = { AudioFx.update(s.copy(enabled = true, bass = it.toInt())) },
                         onValueChangeFinished = { AudioFx.persist() },
-                        valueRange = info.minLevel.toFloat()..info.maxLevel.toFloat(),
-                        modifier = Modifier.weight(0.55f)
+                        valueRange = 0f..1000f
                     )
-                    Text(
-                        "%+.1f dB".format(level / 100f),
-                        Modifier.weight(0.25f),
-                        style = MaterialTheme.typography.labelMedium
+                    Text("Surround (virtualizer ${s.virtualizer / 10}%)", style = MaterialTheme.typography.labelLarge)
+                    Slider(
+                        value = s.virtualizer.toFloat(),
+                        onValueChange = { AudioFx.update(s.copy(enabled = true, virtualizer = it.toInt())) },
+                        onValueChangeFinished = { AudioFx.persist() },
+                        valueRange = 0f..1000f
+                    )
+                    Text("Loudness boost (+%.1f dB)".format(s.loudnessGainMb / 100f), style = MaterialTheme.typography.labelLarge)
+                    Slider(
+                        value = s.loudnessGainMb.toFloat(),
+                        onValueChange = { AudioFx.update(s.copy(enabled = true, loudnessGainMb = it.toInt())) },
+                        onValueChangeFinished = { AudioFx.persist() },
+                        valueRange = 0f..1500f
                     )
                 }
             }
-
-            Spacer(Modifier.height(16.dp))
-            Text("Effects", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.height(8.dp))
-            Text("Bass boost (${s.bass / 10}%)", style = MaterialTheme.typography.labelLarge)
-            Slider(
-                value = s.bass.toFloat(),
-                onValueChange = { AudioFx.update(s.copy(enabled = true, bass = it.toInt())) },
-                onValueChangeFinished = { AudioFx.persist() },
-                valueRange = 0f..1000f
-            )
-            Text("Surround (virtualizer ${s.virtualizer / 10}%)", style = MaterialTheme.typography.labelLarge)
-            Slider(
-                value = s.virtualizer.toFloat(),
-                onValueChange = { AudioFx.update(s.copy(enabled = true, virtualizer = it.toInt())) },
-                onValueChangeFinished = { AudioFx.persist() },
-                valueRange = 0f..1000f
-            )
-            Text("Loudness boost (+%.1f dB)".format(s.loudnessGainMb / 100f), style = MaterialTheme.typography.labelLarge)
-            Slider(
-                value = s.loudnessGainMb.toFloat(),
-                onValueChange = { AudioFx.update(s.copy(enabled = true, loudnessGainMb = it.toInt())) },
-                onValueChangeFinished = { AudioFx.persist() },
-                valueRange = 0f..1500f
-            )
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

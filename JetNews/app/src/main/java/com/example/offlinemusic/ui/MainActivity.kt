@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -96,6 +97,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -492,21 +494,27 @@ fun MusicContent(
                 TopAppBar(
                     title = {
                         if (vm.searchOpen) {
-                            TextField(
-                                value = vm.query,
-                                onValueChange = { vm.updateSearchQuery(it) },
-                                placeholder = { Text("Search YouTube, YouTube Music, JioSaavn & device") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { vm.submitSearchNow() }),
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = TextFieldDefaults.colors(
-                                    focusedContainerColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                    focusedIndicatorColor = Color.Transparent,
-                                    unfocusedIndicatorColor = Color.Transparent
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                TextField(
+                                    value = vm.query,
+                                    onValueChange = { vm.updateSearchQuery(it) },
+                                    placeholder = { Text("Search YouTube, JioSaavn & device", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = { vm.submitSearchNow() }),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = TextFieldDefaults.colors(
+                                        focusedContainerColor = Color.Transparent,
+                                        unfocusedContainerColor = Color.Transparent,
+                                        focusedIndicatorColor = Color.Transparent,
+                                        unfocusedIndicatorColor = Color.Transparent
+                                    )
                                 )
-                            )
+                            }
                         } else {
                             Text("Beats", fontWeight = FontWeight.Bold)
                         }
@@ -597,7 +605,7 @@ fun MusicContent(
                             )
                         }
                     }
-                    NavigationBar {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                         visibleTabs.forEach { t ->
                             val icon = when (t) {
                                 AppTab.DISCOVER -> Icons.Default.Language
@@ -611,7 +619,15 @@ fun MusicContent(
                                 selected = vm.tab == t,
                                 onClick = { vm.tab = t },
                                 icon = { Icon(icon, t.label) },
-                                label = { Text(t.label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                                label = {
+                                    Text(
+                                        t.label,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
                             )
                         }
                     }

@@ -44,6 +44,7 @@ class MusicPlaybackService : MediaSessionService() {
     private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var retriedMediaId: String? = null
     private var lastArtMediaId: String? = null
+    private var lastSpeedMediaId: String? = null
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -109,6 +110,13 @@ class MusicPlaybackService : MediaSessionService() {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 retriedMediaId = null
+                val nextId = mediaItem?.mediaId
+                if (nextId != lastSpeedMediaId) {
+                    lastSpeedMediaId = nextId
+                    if (player.playbackParameters.speed != 1f) {
+                        player.setPlaybackSpeed(1f)
+                    }
+                }
                 syncWidget(player)
             }
 

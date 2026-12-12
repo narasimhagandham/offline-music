@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -63,6 +64,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -87,6 +89,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -113,7 +116,7 @@ fun formatTime(ms: Long): String {
 
 @Composable
 fun ArtThumb(model: Any?, sizeDp: Int, round: Boolean = false) {
-    val shape = if (round) CircleShape else RoundedCornerShape(8.dp)
+    val shape = if (round) CircleShape else RoundedCornerShape(10.dp)
     Box(
         Modifier.size(sizeDp.dp).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center
@@ -670,7 +673,12 @@ fun MiniPlayer(
             .clickable(onClick = onOpen)
     ) {
         Column {
-            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+            )
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 ArtThumb(song.artworkModel(), 44)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -683,7 +691,7 @@ fun MiniPlayer(
                     )
                 }
                 IconButton(onClick = onPrev) { Icon(Icons.Default.SkipPrevious, "Previous") }
-                IconButton(onClick = onToggle) {
+                FilledTonalIconButton(onClick = onToggle) {
                     Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, if (isPlaying) "Pause" else "Play")
                 }
                 IconButton(onClick = onNext) { Icon(Icons.Default.SkipNext, "Next") }
@@ -767,18 +775,27 @@ fun NowPlayingSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 40.dp, topEnd = 40.dp),
-        containerColor = baseBg
+        dragHandle = null,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        containerColor = topTint
     ) {
         Column(
             Modifier
                 .fillMaxSize()
                 .background(Brush.verticalGradient(listOf(topTint, baseBg)))
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 16.dp),
+                .padding(horizontal = 20.dp)
+                .padding(top = 10.dp, bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            Box(
+                Modifier
+                    .width(38.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(muted.copy(alpha = 0.45f))
+            )
+            Spacer(Modifier.height(12.dp))
             if (showLyrics) {
                 LyricsPanel(
                     state = lyricsState,
@@ -788,29 +805,38 @@ fun NowPlayingSheet(
                 )
             } else {
                 var artDrag by remember { mutableFloatStateOf(0f) }
-                Box(
-                    Modifier.weight(1f).aspectRatio(1f)
-                        .clip(RoundedCornerShape(if (settings.lowPower) 8.dp else 40.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .pointerInput(Unit) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { artDrag = 0f },
-                                onHorizontalDrag = { _, d -> artDrag += d },
-                                onDragEnd = {
-                                    if (artDrag < -110f) onNext() else if (artDrag > 110f) onPrev()
-                                    artDrag = 0f
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
+                BoxWithConstraints(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = BiasAlignment(0f, -0.45f)
                 ) {
-                    Icon(Icons.Default.MusicNote, null, Modifier.size(72.dp), tint = muted)
-                    AsyncImage(
-                        model = song.artworkModel(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    val artSize = minOf(maxWidth, maxHeight)
+                    Surface(
+                        shape = RoundedCornerShape(if (settings.lowPower) 12.dp else 28.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shadowElevation = if (settings.lowPower) 0.dp else 12.dp,
+                        modifier = Modifier
+                            .size(artSize)
+                            .pointerInput(Unit) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { artDrag = 0f },
+                                    onHorizontalDrag = { _, d -> artDrag += d },
+                                    onDragEnd = {
+                                        if (artDrag < -110f) onNext() else if (artDrag > 110f) onPrev()
+                                        artDrag = 0f
+                                    }
+                                )
+                            }
+                    ) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.MusicNote, null, Modifier.size(72.dp), tint = muted)
+                            AsyncImage(
+                                model = song.artworkModel(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
                 }
             }
 
@@ -877,16 +903,20 @@ fun NowPlayingSheet(
                 Text(formatTime(shownPos.toLong()), style = MaterialTheme.typography.labelMedium)
                 Text(formatTime(duration), style = MaterialTheme.typography.labelMedium)
             }
+            Spacer(Modifier.height(8.dp))
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (song.remote != null) {
-                    IconButton(
-                        onClick = onDownload,
-                        enabled = downloadState !is DownloadState.Completed && downloadState !is DownloadState.Running,
-                        modifier = Modifier.size(34.dp)
+                    val dlEnabled = downloadState !is DownloadState.Completed && downloadState !is DownloadState.Running
+                    Box(
+                        Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = dlEnabled, onClick = onDownload),
+                        contentAlignment = Alignment.Center
                     ) {
                         when (downloadState) {
                             is DownloadState.Running -> CircularProgressIndicator(
@@ -894,44 +924,62 @@ fun NowPlayingSheet(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp
                             )
-                            is DownloadState.Completed -> Icon(Icons.Default.CheckCircle, "Downloaded", tint = accent)
-                            else -> Icon(Icons.Default.Download, "Download", tint = muted)
+                            is DownloadState.Completed -> Icon(Icons.Default.CheckCircle, "Downloaded", tint = accent, modifier = Modifier.size(22.dp))
+                            else -> Icon(Icons.Default.Download, "Download", tint = muted, modifier = Modifier.size(22.dp))
                         }
                     }
+                } else {
+                    Spacer(Modifier.size(32.dp))
                 }
-                IconButton(onClick = onShuffle, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.Shuffle, "Shuffle", tint = if (shuffle) accent else muted)
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onShuffle),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Shuffle, "Shuffle", tint = if (shuffle) accent else muted, modifier = Modifier.size(24.dp))
                 }
-                IconButton(onClick = onPrev, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(36.dp))
+                Box(
+                    Modifier.size(46.dp).clip(CircleShape).clickable(onClick = onPrev),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.SkipPrevious, "Previous", Modifier.size(38.dp))
                 }
                 FilledIconButton(
                     onClick = onToggle,
-                    modifier = Modifier.size(width = 96.dp, height = 72.dp),
+                    modifier = Modifier.size(width = 92.dp, height = 72.dp),
                     shape = if (isPlaying) RoundedCornerShape(24.dp) else CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
                     )
                 ) {
                     Icon(
                         if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         if (isPlaying) "Pause" else "Play",
-                        Modifier.size(36.dp)
+                        Modifier.size(40.dp)
                     )
                 }
-                IconButton(onClick = onNext, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Default.SkipNext, "Next", Modifier.size(36.dp))
+                Box(
+                    Modifier.size(46.dp).clip(CircleShape).clickable(onClick = onNext),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.SkipNext, "Next", Modifier.size(38.dp))
                 }
-                IconButton(onClick = onRepeat, modifier = Modifier.size(34.dp)) {
+                Box(
+                    Modifier.size(34.dp).clip(CircleShape).clickable(onClick = onRepeat),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
                         "Repeat",
-                        tint = if (repeatMode == Player.REPEAT_MODE_OFF) muted else accent
+                        tint = if (repeatMode == Player.REPEAT_MODE_OFF) muted else accent,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
-                IconButton(onClick = onQueue, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = muted)
+                Box(
+                    Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onQueue),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.QueueMusic, "Queue", tint = muted, modifier = Modifier.size(22.dp))
                 }
             }
             if (showSeek10s) {

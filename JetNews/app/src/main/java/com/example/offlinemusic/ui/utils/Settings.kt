@@ -320,21 +320,79 @@ class SettingsStore(context: Context) {
     }
 }
 
+private val BeatsLightColors = lightColorScheme(
+    primary = Color(0xFF4F46E5),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFE0E0FF),
+    onPrimaryContainer = Color(0xFF0E006A),
+    secondary = Color(0xFF5D5C72),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFE2E0F9),
+    onSecondaryContainer = Color(0xFF1A1A2C),
+    tertiary = Color(0xFFD8436E),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFFD9E1),
+    onTertiaryContainer = Color(0xFF3E001A),
+    background = Color(0xFFFCF8FF),
+    onBackground = Color(0xFF1B1B21),
+    surface = Color(0xFFFCF8FF),
+    onSurface = Color(0xFF1B1B21),
+    surfaceVariant = Color(0xFFE4E1EC),
+    onSurfaceVariant = Color(0xFF47464F),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF6F2FA),
+    surfaceContainer = Color(0xFFF0ECF4),
+    surfaceContainerHigh = Color(0xFFEAE7EF),
+    surfaceContainerHighest = Color(0xFFE4E1E9),
+    outline = Color(0xFF787680),
+    outlineVariant = Color(0xFFC8C5D0)
+)
+
+private val BeatsDarkColors = darkColorScheme(
+    primary = Color(0xFFBEC2FF),
+    onPrimary = Color(0xFF1F1285),
+    primaryContainer = Color(0xFF3730A3),
+    onPrimaryContainer = Color(0xFFE0E0FF),
+    secondary = Color(0xFFC6C4DD),
+    onSecondary = Color(0xFF2F2F42),
+    secondaryContainer = Color(0xFF454559),
+    onSecondaryContainer = Color(0xFFE2E0F9),
+    tertiary = Color(0xFFFFB1C3),
+    onTertiary = Color(0xFF630D2E),
+    tertiaryContainer = Color(0xFF832245),
+    onTertiaryContainer = Color(0xFFFFD9E1),
+    background = Color(0xFF131318),
+    onBackground = Color(0xFFE4E1E9),
+    surface = Color(0xFF131318),
+    onSurface = Color(0xFFE4E1E9),
+    surfaceVariant = Color(0xFF47464F),
+    onSurfaceVariant = Color(0xFFC8C5D0),
+    surfaceContainerLowest = Color(0xFF0E0E13),
+    surfaceContainerLow = Color(0xFF1B1B21),
+    surfaceContainer = Color(0xFF1F1F25),
+    surfaceContainerHigh = Color(0xFF2A2930),
+    surfaceContainerHighest = Color(0xFF35343B),
+    outline = Color(0xFF918F9A),
+    outlineVariant = Color(0xFF47464F)
+)
+
 fun buildColorScheme(ctx: Context, settings: AppSettings, dark: Boolean): ColorScheme {
     val dynamic = settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val base = when {
         dynamic && dark -> dynamicDarkColorScheme(ctx)
         dynamic -> dynamicLightColorScheme(ctx)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
+        dark -> BeatsDarkColors
+        else -> BeatsLightColors
     }
     return if (dark && settings.theme == ThemeMode.AMOLED) {
         base.copy(
             background = Color.Black,
             surface = Color.Black,
-            surfaceContainer = Color.Black,
-            surfaceContainerLow = Color(0xFF0A0A0A),
-            surfaceContainerHigh = Color(0xFF121212)
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF0B0B0D),
+            surfaceContainer = Color(0xFF111114),
+            surfaceContainerHigh = Color(0xFF18181C),
+            surfaceContainerHighest = Color(0xFF212126)
         )
     } else {
         base

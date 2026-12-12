@@ -1,41 +1,53 @@
 package com.example.offlinemusic.ui
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -45,10 +57,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,8 +75,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
@@ -92,12 +109,54 @@ fun SubScreen(
 }
 
 @Composable
-private fun SectionTitle(text: String) {
-    Text(
-        text,
-        Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary
+private fun SettingsCard(
+    icon: ImageVector,
+    title: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(vertical = 8.dp)) {
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun CardDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
     )
 }
 
@@ -105,9 +164,27 @@ private fun SectionTitle(text: String) {
 private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     ListItem(
         modifier = Modifier.clickable { onChange(!checked) },
-        headlineContent = { Text(title) },
-        supportingContent = { Text(subtitle) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
+        supportingContent = { Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant) },
         trailingContent = { Switch(checked = checked, onCheckedChange = onChange) }
+    )
+}
+
+@Composable
+private fun PickerRow(title: String, value: String, onClick: () -> Unit) {
+    ListItem(
+        modifier = Modifier.clickable(onClick = onClick),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        headlineContent = { Text(title, fontWeight = FontWeight.Medium) },
+        supportingContent = {
+            Text(
+                value,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
     )
 }
 
@@ -123,6 +200,13 @@ fun SettingsScreen(
     val ctx = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var showAudioLangDialog by remember { mutableStateOf(false) }
+    var showMusicLangDialog by remember { mutableStateOf(false) }
+    var showSortDialog by remember { mutableStateOf(false) }
+    var channelsExpanded by remember { mutableStateOf(false) }
+    var foldersExpanded by remember { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -153,219 +237,351 @@ fun SettingsScreen(
     }
 
     SubScreen(title = "Settings", onBack = onBack, snackbarHostState = snackbar) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            SectionTitle("Appearance")
-            var themeMenu by remember { mutableStateOf(false) }
-            Box {
-                ListItem(
-                    modifier = Modifier.clickable { themeMenu = true },
-                    headlineContent = { Text("Theme") },
-                    supportingContent = { Text(settings.theme.label) }
-                )
-                DropdownMenu(expanded = themeMenu, onDismissRequest = { themeMenu = false }) {
-                    ThemeMode.entries.forEach { mode ->
-                        DropdownMenuItem(
-                            text = { Text(mode.label) },
-                            onClick = {
-                                themeMenu = false
-                                onChange(settings.copy(theme = mode))
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            SettingsCard(icon = Icons.Default.Palette, title = "Appearance") {
+                PickerRow("Theme", settings.theme.label) { showThemeDialog = true }
+                CardDivider()
+                SwitchRow(
+                    "Dynamic color",
+                    "Match wallpaper colors on Android 12+",
+                    settings.dynamicColor
+                ) { onChange(settings.copy(dynamicColor = it)) }
+                CardDivider()
+                SwitchRow(
+                    "Reduce animations",
+                    "Skip screen transitions between tabs",
+                    settings.reduceAnimations
+                ) { onChange(settings.copy(reduceAnimations = it)) }
+                CardDivider()
+                SwitchRow(
+                    "Low power mode",
+                    "Refresh UI less frequently during playback",
+                    settings.lowPower
+                ) { onChange(settings.copy(lowPower = it)) }
+            }
+
+            SettingsCard(icon = Icons.Default.GraphicEq, title = "Playback & audio") {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Text("Streaming & download quality", fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AudioQuality.entries.forEach { q ->
+                            val shortLabel = when (q) {
+                                AudioQuality.LOW -> "96 kbps"
+                                AudioQuality.MEDIUM -> "160 kbps"
+                                AudioQuality.HIGH -> "320 kbps"
                             }
+                            FilterChip(
+                                selected = settings.audioQuality == q,
+                                onClick = { onChange(settings.copy(audioQuality = q)) },
+                                label = { Text(shortLabel, maxLines = 1) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+                CardDivider()
+                PickerRow(
+                    "Default video audio language",
+                    audioLanguageLabel(settings.preferredAudioLanguage)
+                ) { showAudioLangDialog = true }
+                CardDivider()
+                SwitchRow(
+                    "Resume on launch",
+                    "Restore the last queue when opening Beats",
+                    settings.resumeOnLaunch
+                ) { onChange(settings.copy(resumeOnLaunch = it)) }
+                CardDivider()
+                SwitchRow(
+                    "Skip silence",
+                    "Fast-forward silent gaps during playback",
+                    settings.skipSilence
+                ) { onChange(settings.copy(skipSilence = it)) }
+            }
+
+            SettingsCard(icon = Icons.Default.Explore, title = "Discover & following") {
+                val langSummary = if (settings.musicLanguages.isEmpty()) {
+                    "None selected — tap to choose"
+                } else {
+                    settings.musicLanguages.joinToString()
+                }
+                PickerRow("Music languages", langSummary) { showMusicLangDialog = true }
+                CardDivider()
+                ListItem(
+                    modifier = Modifier.clickable { channelsExpanded = !channelsExpanded },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    headlineContent = { Text("Followed channels", fontWeight = FontWeight.Medium) },
+                    supportingContent = {
+                        Text(
+                            if (settings.followedChannels.isEmpty()) {
+                                "Open a channel from Search and tap Follow"
+                            } else {
+                                "${settings.followedChannels.size} channels"
+                            },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    trailingContent = {
+                        if (settings.followedChannels.isNotEmpty()) {
+                            Icon(
+                                if (channelsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                "Toggle channels"
+                            )
+                        }
+                    }
+                )
+                AnimatedVisibility(visible = channelsExpanded && settings.followedChannels.isNotEmpty()) {
+                    Column {
+                        settings.followedChannels.forEach { ch ->
+                            ListItem(
+                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                                leadingContent = {
+                                    ArtThumb(
+                                        model = ch.thumbnail?.let { Uri.parse(upgradeThumbUrl(it)) },
+                                        sizeDp = 36,
+                                        round = true
+                                    )
+                                },
+                                headlineContent = { Text(ch.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                trailingContent = {
+                                    TextButton(onClick = {
+                                        onChange(settings.copy(followedChannels = settings.followedChannels.filterNot { it.url == ch.url }))
+                                    }) { Text("Unfollow") }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            SettingsCard(icon = Icons.Default.LibraryMusic, title = "Local library") {
+                SwitchRow(
+                    "Offline songs",
+                    "Show device music and Songs/Albums tabs",
+                    settings.offlineSongs
+                ) { onChange(settings.copy(offlineSongs = it)) }
+                CardDivider()
+                PickerRow("Default sort order", settings.defaultSort.label) { showSortDialog = true }
+                CardDivider()
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Ignore short tracks", fontWeight = FontWeight.Medium)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                "< ${settings.minDurationSec} s",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Slider(
+                        value = settings.minDurationSec.toFloat(),
+                        onValueChange = { onChange(settings.copy(minDurationSec = it.toInt())) },
+                        valueRange = 0f..120f
+                    )
+                }
+                CardDivider()
+                val visibleCount = folders.count { it.first !in settings.hiddenFolders }
+                ListItem(
+                    modifier = Modifier.clickable(enabled = folders.isNotEmpty()) { foldersExpanded = !foldersExpanded },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    headlineContent = { Text("Music folders", fontWeight = FontWeight.Medium) },
+                    supportingContent = {
+                        Text(
+                            if (folders.isEmpty()) "No folders found" else "$visibleCount of ${folders.size} visible",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    trailingContent = {
+                        if (folders.isNotEmpty()) {
+                            Icon(
+                                if (foldersExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                "Toggle folders"
+                            )
+                        }
+                    }
+                )
+                AnimatedVisibility(visible = foldersExpanded && folders.isNotEmpty()) {
+                    Column {
+                        folders.forEach { (folder, count) ->
+                            val visible = folder !in settings.hiddenFolders
+                            ListItem(
+                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                                modifier = Modifier.clickable {
+                                    val hidden = if (visible) settings.hiddenFolders + folder else settings.hiddenFolders - folder
+                                    onChange(settings.copy(hiddenFolders = hidden))
+                                },
+                                headlineContent = { Text(folder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                supportingContent = { Text("$count songs") },
+                                trailingContent = {
+                                    Checkbox(checked = visible, onCheckedChange = {
+                                        val hidden = if (it) settings.hiddenFolders - folder else settings.hiddenFolders + folder
+                                        onChange(settings.copy(hiddenFolders = hidden))
+                                    })
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            SettingsCard(icon = Icons.Default.Backup, title = "Backup & restore") {
+                ListItem(
+                    modifier = Modifier.clickable { exportLauncher.launch("beats-backup.json") },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = { Icon(Icons.Default.FileUpload, null, tint = MaterialTheme.colorScheme.primary) },
+                    headlineContent = { Text("Export settings & library", fontWeight = FontWeight.Medium) },
+                    supportingContent = { Text("Save settings, channels, equalizer, favorites, playlists & links") }
+                )
+                CardDivider()
+                ListItem(
+                    modifier = Modifier.clickable {
+                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = { Icon(Icons.Default.FileDownload, null, tint = MaterialTheme.colorScheme.primary) },
+                    headlineContent = { Text("Import settings & library", fontWeight = FontWeight.Medium) },
+                    supportingContent = { Text("Restore from a previously exported JSON backup") }
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+
+    if (showThemeDialog) {
+        AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            title = { Text("Theme") },
+            text = {
+                Column {
+                    ThemeMode.entries.forEach { mode ->
+                        ListItem(
+                            modifier = Modifier.clickable {
+                                onChange(settings.copy(theme = mode))
+                                showThemeDialog = false
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            leadingContent = {
+                                RadioButton(
+                                    selected = settings.theme == mode,
+                                    onClick = {
+                                        onChange(settings.copy(theme = mode))
+                                        showThemeDialog = false
+                                    }
+                                )
+                            },
+                            headlineContent = { Text(mode.label) }
                         )
                     }
                 }
-            }
-            SwitchRow(
-                "Dynamic color",
-                "Use wallpaper colors (Android 12+)",
-                settings.dynamicColor
-            ) { onChange(settings.copy(dynamicColor = it)) }
-            SwitchRow(
-                "Reduce animations",
-                "Skip transitions between tabs",
-                settings.reduceAnimations
-            ) { onChange(settings.copy(reduceAnimations = it)) }
-            SwitchRow(
-                "Low power mode",
-                "Update the UI less often while playing",
-                settings.lowPower
-            ) { onChange(settings.copy(lowPower = it)) }
+            },
+            confirmButton = { TextButton(onClick = { showThemeDialog = false }) { Text("Close") } }
+        )
+    }
 
-            HorizontalDivider()
-            SectionTitle("Streaming & audio quality")
-            Text(
-                "Streaming & download quality (All sources)",
-                Modifier.padding(horizontal = 20.dp),
-                style = MaterialTheme.typography.bodyLarge
-            )
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AudioQuality.entries.forEach { q ->
-                    FilterChip(
-                        selected = settings.audioQuality == q,
-                        onClick = { onChange(settings.copy(audioQuality = q)) },
-                        label = { Text(q.label) }
-                    )
-                }
-            }
-            Text(
-                "Default video audio language",
-                Modifier.padding(horizontal = 20.dp),
-                style = MaterialTheme.typography.bodyLarge
-            )
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AUDIO_LANGUAGE_OPTIONS.forEach { (code, label) ->
-                    FilterChip(
-                        selected = settings.preferredAudioLanguage.equals(code, ignoreCase = true),
-                        onClick = { onChange(settings.copy(preferredAudioLanguage = code)) },
-                        label = { Text(label) }
-                    )
-                }
-            }
-
-            HorizontalDivider()
-            SectionTitle("Music language")
-            Text(
-                "Weekly and top 20 songs on the Discover tab follow these languages",
-                Modifier.padding(horizontal = 20.dp),
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MUSIC_LANGUAGES.forEach { lang ->
-                    val on = lang in settings.musicLanguages
-                    FilterChip(
-                        selected = on,
-                        onClick = {
-                            onChange(
-                                settings.copy(
-                                    musicLanguages = if (on) settings.musicLanguages - lang else settings.musicLanguages + lang
+    if (showAudioLangDialog) {
+        AlertDialog(
+            onDismissRequest = { showAudioLangDialog = false },
+            title = { Text("Default video audio language") },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    AUDIO_LANGUAGE_OPTIONS.forEach { (code, label) ->
+                        val selected = settings.preferredAudioLanguage.equals(code, ignoreCase = true)
+                        ListItem(
+                            modifier = Modifier.clickable {
+                                onChange(settings.copy(preferredAudioLanguage = code))
+                                showAudioLangDialog = false
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            leadingContent = {
+                                RadioButton(
+                                    selected = selected,
+                                    onClick = {
+                                        onChange(settings.copy(preferredAudioLanguage = code))
+                                        showAudioLangDialog = false
+                                    }
                                 )
-                            )
-                        },
-                        label = { Text(lang) }
-                    )
-                }
-            }
-
-            HorizontalDivider()
-            SectionTitle("Followed channels")
-            if (settings.followedChannels.isEmpty()) {
-                Text(
-                    "Open a channel from search and tap Follow",
-                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                )
-            }
-            settings.followedChannels.forEach { ch ->
-                ListItem(
-                    headlineContent = { Text(ch.name, maxLines = 1) },
-                    trailingContent = {
-                        TextButton(onClick = {
-                            onChange(settings.copy(followedChannels = settings.followedChannels.filterNot { it.url == ch.url }))
-                        }) { Text("Unfollow") }
+                            },
+                            headlineContent = { Text(label) }
+                        )
                     }
-                )
-            }
-
-            HorizontalDivider()
-            SectionTitle("Library")
-            SwitchRow(
-                "Offline songs",
-                "Load songs stored on this device",
-                settings.offlineSongs
-            ) { onChange(settings.copy(offlineSongs = it)) }
-            Text(
-                "Default sort order",
-                Modifier.padding(horizontal = 20.dp),
-                style = MaterialTheme.typography.bodyLarge
-            )
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SortOrder.entries.forEach { order ->
-                    FilterChip(
-                        selected = settings.defaultSort == order,
-                        onClick = { onChange(settings.copy(defaultSort = order)) },
-                        label = { Text(order.label, maxLines = 1) }
-                    )
                 }
-            }
-            Text(
-                "Ignore tracks shorter than ${settings.minDurationSec} s",
-                Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodyLarge
-            )
-            Slider(
-                value = settings.minDurationSec.toFloat(),
-                onValueChange = { onChange(settings.copy(minDurationSec = it.toInt())) },
-                valueRange = 0f..120f,
-                modifier = Modifier.padding(horizontal = 20.dp)
-            )
+            },
+            confirmButton = { TextButton(onClick = { showAudioLangDialog = false }) { Text("Close") } }
+        )
+    }
 
-            HorizontalDivider()
-            SectionTitle("Playback")
-            SwitchRow(
-                "Resume on launch",
-                "Restore the last queue when the app starts",
-                settings.resumeOnLaunch
-            ) { onChange(settings.copy(resumeOnLaunch = it)) }
-            SwitchRow(
-                "Skip silence",
-                "Fast-forward silent gaps during playback",
-                settings.skipSilence
-            ) { onChange(settings.copy(skipSilence = it)) }
-
-            HorizontalDivider()
-            SectionTitle("Folders")
-            if (folders.isEmpty()) {
-                Text("No folders found", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-            }
-            folders.forEach { (folder, count) ->
-                val visible = folder !in settings.hiddenFolders
-                ListItem(
-                    modifier = Modifier.clickable {
-                        val hidden = if (visible) settings.hiddenFolders + folder else settings.hiddenFolders - folder
-                        onChange(settings.copy(hiddenFolders = hidden))
-                    },
-                    headlineContent = { Text(folder, maxLines = 1) },
-                    supportingContent = { Text("$count songs") },
-                    trailingContent = {
-                        Checkbox(checked = visible, onCheckedChange = {
-                            val hidden = if (it) settings.hiddenFolders - folder else settings.hiddenFolders + folder
-                            onChange(settings.copy(hiddenFolders = hidden))
-                        })
+    if (showMusicLangDialog) {
+        AlertDialog(
+            onDismissRequest = { showMusicLangDialog = false },
+            title = { Text("Discover music languages") },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    MUSIC_LANGUAGES.forEach { lang ->
+                        val on = lang in settings.musicLanguages
+                        ListItem(
+                            modifier = Modifier.clickable {
+                                val next = if (on) settings.musicLanguages - lang else settings.musicLanguages + lang
+                                onChange(settings.copy(musicLanguages = next))
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            leadingContent = {
+                                Checkbox(
+                                    checked = on,
+                                    onCheckedChange = {
+                                        val next = if (on) settings.musicLanguages - lang else settings.musicLanguages + lang
+                                        onChange(settings.copy(musicLanguages = next))
+                                    }
+                                )
+                            },
+                            headlineContent = { Text(lang) }
+                        )
                     }
-                )
-            }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showMusicLangDialog = false }) { Text("Done") } }
+        )
+    }
 
-            HorizontalDivider()
-            SectionTitle("Backup & restore")
-            ListItem(
-                modifier = Modifier.clickable { exportLauncher.launch("beats-backup.json") },
-                leadingContent = { Icon(Icons.Default.FileUpload, null) },
-                headlineContent = { Text("Export all settings & library") },
-                supportingContent = { Text("Save settings, channels, equalizer, favorites, playlists & links") }
-            )
-            ListItem(
-                modifier = Modifier.clickable {
-                    importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                },
-                leadingContent = { Icon(Icons.Default.FileDownload, null) },
-                headlineContent = { Text("Import settings & library") },
-                supportingContent = { Text("Restore from a previously exported JSON backup") }
-            )
-        }
+    if (showSortDialog) {
+        AlertDialog(
+            onDismissRequest = { showSortDialog = false },
+            title = { Text("Default sort order") },
+            text = {
+                Column {
+                    SortOrder.entries.forEach { order ->
+                        ListItem(
+                            modifier = Modifier.clickable {
+                                onChange(settings.copy(defaultSort = order))
+                                showSortDialog = false
+                            },
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            leadingContent = {
+                                RadioButton(
+                                    selected = settings.defaultSort == order,
+                                    onClick = {
+                                        onChange(settings.copy(defaultSort = order))
+                                        showSortDialog = false
+                                    }
+                                )
+                            },
+                            headlineContent = { Text(order.label) }
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSortDialog = false }) { Text("Close") } }
+        )
     }
 }
 
