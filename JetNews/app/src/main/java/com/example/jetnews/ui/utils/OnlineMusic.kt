@@ -383,7 +383,7 @@ class OnlineMusicRepository(private val context: Context) {
         return if (encrypted.isBlank()) null else decryptSaavnUrl(encrypted, quality)
     }
 
-    /** Downloaded files carry no embedded art, so remember the thumbnail URL per MediaStore id. */
+    /** Downloaded files carry no embedded art, so download and store the cover locally per MediaStore id. */
     private fun saveDownloadArt(mediaId: Long, art: String) {
         val prefs = context.getSharedPreferences("music_prefs", Context.MODE_PRIVATE)
         val map = try {
@@ -392,6 +392,39 @@ class OnlineMusicRepository(private val context: Context) {
             JSONObject()
         }
         prefs.edit().putString(DOWNLOAD_ART_KEY, map.put(mediaId.toString(), art).toString()).apply()
+    }
+
+    private fun downloadAndSaveArt(mediaId: Long, artUri: Uri) {
+        if (artUri == Uri.EMPTY) return
+        val artDir = File(context.filesDir, "downloaded_art").apply { mkdirs() }
+        val artFile = File(artDir, "$mediaId.jpg")
+        val savedUri = runCatching {
+            http.newCall(okhttp3.Request.Builder().url(artUri.toString()).header("User-Agent", ONLINE_USER_AGENT).build())
+                .execute()
+                .use { r ->
+                    if (!r.isSuccessful) error("HTTP ${r.code}")
+                    val body = r.body ?: error("Empty image")
+                    artFile.outputStream().use { out -> body.byteStream().copyTo(out) }
+                }
+            Uri.fromFile(artFile).toString()
+        }.getOrElse {
+            artFile.delete()
+            artUri.toString()
+        }
+        saveDownloadArt(mediaId, savedUri)
+    }
+
+    fun cleanupDownloadArt(mediaId: Long) {
+        if (mediaId <= 0L) return
+        runCatching { File(File(context.filesDir, "downloaded_art"), "$mediaId.jpg").delete() }
+        val prefs = context.getSharedPreferences("music_prefs", Context.MODE_PRIVATE)
+        runCatching {
+            val map = JSONObject(prefs.getString(DOWNLOAD_ART_KEY, "{}"))
+            if (map.has(mediaId.toString())) {
+                map.remove(mediaId.toString())
+                prefs.edit().putString(DOWNLOAD_ART_KEY, map.toString()).apply()
+            }
+        }
     }
 
     private fun sanitizedFileBase(title: String): String =
@@ -501,7 +534,7 @@ class OnlineMusicRepository(private val context: Context) {
                 null
             )
             val mediaId = ContentUris.parseId(target)
-            song.artUri.takeIf { it != Uri.EMPTY }?.let { saveDownloadArt(mediaId, it.toString()) }
+            downloadAndSaveArt(mediaId, song.artUri)
             val record = DownloadedRecord(song.id, mediaId, fileName, target.toString())
             DownloadOutcome.Saved("Saved to Music/$fileName", record)
         } catch (e: Exception) {
@@ -531,7 +564,12 @@ class OnlineMusicRepository(private val context: Context) {
                     copyWithProgress(input, out, contentLength, onProgress)
                 }
             }
-            MediaScannerConnection.scanFile(context, arrayOf(outFile.absolutePath), arrayOf(stream.mimeType), null)
+            MediaScannerConnection.scanFile(context, arrayOf(outFile.absolutePath), arrayOf(stream.mimeType)) { _, scannedUri ->
+                val scannedId = scannedUri?.let { runCatching { ContentUris.parseId(it) }.getOrNull() }
+                if (scannedId != null) {
+                    downloadAndSaveArt(scannedId, song.artUri)
+                }
+            }
             val rec = DownloadedRecord(song.id, -1L, fileName, outFile.absolutePath)
             DownloadOutcome.Saved("Saved to Music/$fileName", rec)
         } catch (e: Exception) {

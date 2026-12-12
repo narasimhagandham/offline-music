@@ -20,13 +20,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Shuffle
@@ -39,7 +36,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,7 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 
-/** Dedicated Following tab showing followed channels with horizontal video shelves and an audio language selector. */
+/** Dedicated Following tab showing followed channels with horizontal video shelves. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FollowingTab(
@@ -72,7 +68,6 @@ fun FollowingTab(
     isPlaying: Boolean,
     actions: SongActions,
     downloads: Map<Long, DownloadState>,
-    onSelectAudioLanguage: (String) -> Unit,
     onLoadChannel: (FollowedChannel, Boolean) -> Unit,
     onRefreshAll: () -> Unit,
     onPlay: (Song, List<Song>) -> Unit,
@@ -80,8 +75,6 @@ fun FollowingTab(
     onUnfollow: (FollowedChannel) -> Unit,
     extraMenu: (Song) -> (@Composable (dismiss: () -> Unit) -> Unit)
 ) {
-    var langMenu by remember { mutableStateOf(false) }
-
     LaunchedEffect(settings.followedChannels) {
         settings.followedChannels.forEach { ch ->
             onLoadChannel(ch, false)
@@ -90,142 +83,101 @@ fun FollowingTab(
 
     val isRefreshing = settings.followedChannels.any { it.url in loadingUrls }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+    if (settings.followedChannels.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
             Text(
-                "Followed channels",
-                style = MaterialTheme.typography.titleSmall,
+                "Follow a channel from Search to see its videos here",
+                textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Box {
-                OutlinedButton(
-                    onClick = { langMenu = true },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    Icon(Icons.Default.Language, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Audio: ${audioLanguageLabel(settings.preferredAudioLanguage)}")
-                    Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp))
-                }
-                DropdownMenu(expanded = langMenu, onDismissRequest = { langMenu = false }) {
-                    AUDIO_LANGUAGE_OPTIONS.forEach { (code, label) ->
-                        DropdownMenuItem(
-                            text = { Text(label) },
-                            leadingIcon = {
-                                if (settings.preferredAudioLanguage.equals(code, ignoreCase = true)) {
-                                    Icon(Icons.Default.Check, null)
-                                }
-                            },
-                            onClick = {
-                                langMenu = false
-                                onSelectAudioLanguage(code)
-                            }
-                        )
-                    }
-                }
-            }
         }
+        return
+    }
 
-        if (settings.followedChannels.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
-                Text(
-                    "Follow a channel from Search to see its videos here",
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            return@Column
-        }
-
-        PullToRefreshBox(
-            isRefreshing = isRefreshing,
-            onRefresh = onRefreshAll,
-            modifier = Modifier.weight(1f).fillMaxWidth()
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefreshAll,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                items(settings.followedChannels, key = { it.url }) { ch ->
-                    val loading = ch.url in loadingUrls
-                    val failed = ch.url in errorUrls && ch.url !in followingCache
-                    val tracks = followingCache[ch.url].orEmpty().map { it.copy(isFavorite = it.id in favIds) }
+            items(settings.followedChannels, key = { it.url }) { ch ->
+                val loading = ch.url in loadingUrls
+                val failed = ch.url in errorUrls && ch.url !in followingCache
+                val tracks = followingCache[ch.url].orEmpty().map { it.copy(isFavorite = it.id in favIds) }
 
-                    Column(Modifier.fillMaxWidth()) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ArtThumb(
-                                model = ch.thumbnail?.let { Uri.parse(upgradeThumbUrl(it)) },
-                                sizeDp = 36,
-                                round = true
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                ch.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (tracks.isNotEmpty()) {
-                                IconButton(onClick = { onShuffle(tracks) }) {
-                                    Icon(Icons.Default.Shuffle, "Shuffle ${ch.name}")
-                                }
-                            }
-                            TextButton(onClick = { onUnfollow(ch) }) {
-                                Text("Unfollow")
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ArtThumb(
+                            model = ch.thumbnail?.let { Uri.parse(upgradeThumbUrl(it)) },
+                            sizeDp = 36,
+                            round = true
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            ch.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (tracks.isNotEmpty()) {
+                            IconButton(onClick = { onShuffle(tracks) }) {
+                                Icon(Icons.Default.Shuffle, "Shuffle ${ch.name}")
                             }
                         }
+                        TextButton(onClick = { onUnfollow(ch) }) {
+                            Text("Unfollow")
+                        }
+                    }
 
-                        when {
-                            loading && tracks.isEmpty() -> Box(
-                                Modifier.fillMaxWidth().height(160.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(Modifier.size(28.dp))
-                            }
-                            failed -> Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    "Couldn't load videos",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(onClick = { onLoadChannel(ch, true) }) {
-                                    Text("Retry")
-                                }
-                            }
-                            tracks.isEmpty() -> Text(
-                                "No videos found",
+                    when {
+                        loading && tracks.isEmpty() -> Box(
+                            Modifier.fillMaxWidth().height(160.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(Modifier.size(28.dp))
+                        }
+                        failed -> Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Couldn't load videos",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                                modifier = Modifier.weight(1f)
                             )
-                            else -> LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                items(tracks, key = { "${ch.url}_${it.id}" }) { song ->
-                                    FollowingVideoCard(
-                                        song = song,
-                                        current = song.id == currentId,
-                                        isPlaying = isPlaying,
-                                        downloadState = downloads[song.id],
-                                        actions = actions,
-                                        onPlay = { onPlay(song, tracks) },
-                                        extraMenu = extraMenu(song)
-                                    )
-                                }
+                            TextButton(onClick = { onLoadChannel(ch, true) }) {
+                                Text("Retry")
+                            }
+                        }
+                        tracks.isEmpty() -> Text(
+                            "No videos found",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                        )
+                        else -> LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(tracks, key = { "${ch.url}_${it.id}" }) { song ->
+                                FollowingVideoCard(
+                                    song = song,
+                                    current = song.id == currentId,
+                                    isPlaying = isPlaying,
+                                    downloadState = downloads[song.id],
+                                    actions = actions,
+                                    onPlay = { onPlay(song, tracks) },
+                                    extraMenu = extraMenu(song)
+                                )
                             }
                         }
                     }

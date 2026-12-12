@@ -46,7 +46,7 @@ data class Song(
 )
 
 fun Song.artworkModel(): Any = when {
-    artUri.scheme == "http" || artUri.scheme == "https" -> artUri
+    artUri.scheme == "http" || artUri.scheme == "https" || artUri.scheme == "file" -> artUri
     remote == null && uri != Uri.EMPTY -> LocalSongArt(uri, artUri)
     else -> artUri
 }

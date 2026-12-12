@@ -8,6 +8,8 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class ThemeMode(val label: String) {
     SYSTEM("System default"),
@@ -71,19 +73,107 @@ val MUSIC_LANGUAGES = listOf(
 
 data class FollowedChannel(val url: String, val name: String, val thumbnail: String?)
 
-private fun encodeChannels(list: List<FollowedChannel>): String = org.json.JSONArray().also { arr ->
-    list.forEach {
-        arr.put(org.json.JSONObject().put("url", it.url).put("name", it.name).put("thumb", it.thumbnail ?: ""))
-    }
-}.toString()
+data class ImportedSettingsBackup(val settings: AppSettings, val fx: FxSettings?)
 
-private fun decodeChannels(raw: String?): List<FollowedChannel> = runCatching {
-    val arr = org.json.JSONArray(raw ?: "[]")
-    (0 until arr.length()).map {
-        val o = arr.getJSONObject(it)
-        FollowedChannel(o.getString("url"), o.getString("name"), o.optString("thumb").ifBlank { null })
+private fun encodeChannelsJsonArray(list: List<FollowedChannel>): JSONArray = JSONArray().also { arr ->
+    list.forEach {
+        arr.put(JSONObject().put("url", it.url).put("name", it.name).put("thumb", it.thumbnail ?: ""))
+    }
+}
+
+private fun decodeChannelsJsonArray(arr: JSONArray?): List<FollowedChannel> = runCatching {
+    if (arr == null) return emptyList()
+    (0 until arr.length()).mapNotNull {
+        val o = arr.optJSONObject(it) ?: return@mapNotNull null
+        val url = o.optString("url")
+        if (url.isBlank()) return@mapNotNull null
+        FollowedChannel(url, o.optString("name"), o.optString("thumb").ifBlank { null })
     }
 }.getOrDefault(emptyList())
+
+private fun encodeChannels(list: List<FollowedChannel>): String = encodeChannelsJsonArray(list).toString()
+
+private fun decodeChannels(raw: String?): List<FollowedChannel> = runCatching {
+    decodeChannelsJsonArray(JSONArray(raw ?: "[]"))
+}.getOrDefault(emptyList())
+
+fun exportSettingsJson(settings: AppSettings, fx: FxSettings): String {
+    val root = JSONObject()
+    root.put("version", 1)
+    root.put(
+        "settings",
+        JSONObject()
+            .put("theme", settings.theme.name)
+            .put("dynamicColor", settings.dynamicColor)
+            .put("minDurationSec", settings.minDurationSec)
+            .put("hiddenFolders", JSONArray(settings.hiddenFolders.toList()))
+            .put("defaultSort", settings.defaultSort.name)
+            .put("resumeOnLaunch", settings.resumeOnLaunch)
+            .put("lowPower", settings.lowPower)
+            .put("reduceAnimations", settings.reduceAnimations)
+            .put("offlineSongs", settings.offlineSongs)
+            .put("audioQuality", settings.audioQuality.name)
+            .put("preferredAudioLanguage", settings.preferredAudioLanguage)
+            .put("musicLanguages", JSONArray(settings.musicLanguages.toList()))
+            .put("followedChannels", encodeChannelsJsonArray(settings.followedChannels))
+    )
+    root.put(
+        "audioFx",
+        JSONObject()
+            .put("enabled", fx.enabled)
+            .put("bands", JSONArray(fx.bands))
+            .put("bass", fx.bass)
+            .put("virtualizer", fx.virtualizer)
+            .put("loudnessGainMb", fx.loudnessGainMb)
+            .put("preset", fx.preset)
+    )
+    return root.toString(2)
+}
+
+fun importSettingsJson(raw: String): ImportedSettingsBackup? = runCatching {
+    val root = JSONObject(raw)
+    val sObj = root.optJSONObject("settings") ?: root
+    val d = AppSettings()
+
+    fun JSONArray?.toStringSet(): Set<String> {
+        if (this == null) return emptySet()
+        return (0 until length()).mapNotNull { optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
+    }
+
+    val importedSettings = AppSettings(
+        theme = runCatching { ThemeMode.valueOf(sObj.optString("theme", d.theme.name)) }.getOrDefault(d.theme),
+        dynamicColor = sObj.optBoolean("dynamicColor", d.dynamicColor),
+        minDurationSec = sObj.optInt("minDurationSec", d.minDurationSec).coerceIn(0, 120),
+        hiddenFolders = sObj.optJSONArray("hiddenFolders").toStringSet(),
+        defaultSort = runCatching { SortOrder.valueOf(sObj.optString("defaultSort", d.defaultSort.name)) }
+            .getOrDefault(d.defaultSort),
+        resumeOnLaunch = sObj.optBoolean("resumeOnLaunch", d.resumeOnLaunch),
+        lowPower = sObj.optBoolean("lowPower", d.lowPower),
+        reduceAnimations = sObj.optBoolean("reduceAnimations", d.reduceAnimations),
+        offlineSongs = sObj.optBoolean("offlineSongs", d.offlineSongs),
+        audioQuality = runCatching { AudioQuality.valueOf(sObj.optString("audioQuality", d.audioQuality.name)) }
+            .getOrDefault(d.audioQuality),
+        preferredAudioLanguage = sObj.optString("preferredAudioLanguage", d.preferredAudioLanguage)
+            .ifBlank { d.preferredAudioLanguage },
+        musicLanguages = sObj.optJSONArray("musicLanguages").toStringSet(),
+        followedChannels = decodeChannelsJsonArray(sObj.optJSONArray("followedChannels"))
+    )
+
+    val fxObj = root.optJSONObject("audioFx")
+    val importedFx = fxObj?.let { f ->
+        val bandsArr = f.optJSONArray("bands")
+        val bands = if (bandsArr != null) (0 until bandsArr.length()).map { bandsArr.optInt(it, 0) } else emptyList()
+        FxSettings(
+            enabled = f.optBoolean("enabled", false),
+            bands = bands,
+            bass = f.optInt("bass", 0).coerceIn(0, 1000),
+            virtualizer = f.optInt("virtualizer", 0).coerceIn(0, 1000),
+            loudnessGainMb = f.optInt("loudnessGainMb", 0).coerceIn(0, 1500),
+            preset = f.optString("preset", "Flat").ifBlank { "Flat" }
+        )
+    }
+    ImportedSettingsBackup(importedSettings, importedFx)
+}.getOrNull()
 
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)

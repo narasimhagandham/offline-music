@@ -157,10 +157,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var speed by mutableFloatStateOf(1f)
         private set
-    var sleepEndAt by mutableStateOf<Long?>(null)
-        private set
-    var sleepAfterTrack by mutableStateOf(false)
-        private set
     var queueVersion by mutableIntStateOf(0)
         private set
 
@@ -169,7 +165,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var searchJob: Job? = null
-    private var sleepJob: Job? = null
     private var queueRestored = false
     private var localLoadAttempted = false
 
@@ -183,11 +178,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             val id = mediaItem?.mediaId?.toLongOrNull()
             currentId = id
             position = 0L
-            if (sleepAfterTrack && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
-                sleepAfterTrack = false
-                controller?.pause()
-                emit("Sleep timer finished")
-            }
             if (id != null && reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
                 recordPlay(id, mediaItem)
             }
@@ -445,7 +435,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             val tracks = withContext(Dispatchers.IO) { online.getAudioTracks(song.remote, song.remoteKey) }
-            availableAudioTracks = tracks
+            if (currentId == song.id) {
+                availableAudioTracks = tracks
+            }
         }
     }
 
@@ -630,31 +622,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun updatePlaylists(list: List<Playlist>) {
         playlists = list
         store.savePlaylists(list)
-    }
-
-    fun setSleepTimer(minutes: Int, endOfTrack: Boolean = false) {
-        sleepJob?.cancel()
-        if (endOfTrack) {
-            sleepEndAt = null
-            sleepAfterTrack = true
-            emit("Music will stop after this song")
-            return
-        }
-        sleepAfterTrack = false
-        if (minutes <= 0) {
-            sleepEndAt = null
-            emit("Sleep timer off")
-            return
-        }
-        val target = System.currentTimeMillis() + minutes * 60_000L
-        sleepEndAt = target
-        emit("Music will stop in $minutes min")
-        sleepJob = viewModelScope.launch {
-            delay((target - System.currentTimeMillis()).coerceAtLeast(0L))
-            controller?.pause()
-            sleepEndAt = null
-            emit("Sleep timer finished")
-        }
     }
 
     fun toggleShuffle() {

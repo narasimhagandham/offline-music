@@ -666,7 +666,6 @@ fun MusicContent(
                                 isPlaying = isPlaying,
                                 actions = actions,
                                 downloads = downloads,
-                                onSelectAudioLanguage = { lang -> vm.selectAudioLanguage(lang, currentSong) },
                                 onLoadChannel = { ch, force -> vm.loadFollowingChannel(ch, force) },
                                 onRefreshAll = { vm.refreshFollowingAll() },
                                 onPlay = vm::playFromFollowing,
@@ -787,8 +786,6 @@ fun MusicContent(
             shuffle = vm.shuffle,
             repeatMode = vm.repeatMode,
             speed = vm.speed,
-            sleepEndAt = vm.sleepEndAt,
-            sleepAfterTrack = vm.sleepAfterTrack,
             lyricsState = vm.lyricsStates[currentSong.id] ?: LyricsUiState.Idle,
             downloadState = downloads[currentSong.id],
             availableAudioTracks = vm.availableAudioTracks,
@@ -806,16 +803,10 @@ fun MusicContent(
             onShuffle = { vm.toggleShuffle() },
             onRepeat = { vm.cycleRepeatMode() },
             onSpeed = { vm.cycleSpeed() },
-            onSleep = { minutes, endOfTrack -> vm.setSleepTimer(minutes, endOfTrack) },
             onDownload = { vm.downloadSong(currentSong) },
-            onShare = { shareSong(ctx, currentSong) },
             onQueue = {
                 vm.showFullPlayer = false
                 vm.screen = AppScreen.QUEUE
-            },
-            onEqualizer = {
-                vm.showFullPlayer = false
-                vm.screen = AppScreen.EQUALIZER
             }
         )
     }

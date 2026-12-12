@@ -38,6 +38,9 @@ class BeatsDownloadManager(
         }
         val validRecords = records.filterValues { onlineRepo.isRecordPresentOnDevice(it) }
         if (validRecords.size != records.size) {
+            records.filterKeys { it !in validRecords }.values.forEach { removed ->
+                onlineRepo.cleanupDownloadArt(removed.mediaId)
+            }
             musicStore.saveDownloadedRecords(validRecords)
         }
         _states.update { current ->

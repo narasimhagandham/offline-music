@@ -1,5 +1,7 @@
 package com.example.jetnews.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +19,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Remove
@@ -33,6 +37,8 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,21 +47,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SubScreen(
     title: String,
     onBack: () -> Unit,
+    snackbarHostState: SnackbarHostState? = null,
     actions: @Composable () -> Unit = {},
     content: @Composable BoxScope.() -> Unit
 ) {
     Scaffold(
+        snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
         topBar = {
             TopAppBar(
                 title = { Text(title, fontWeight = FontWeight.Bold) },
@@ -97,7 +108,45 @@ fun SettingsScreen(
     onChange: (AppSettings) -> Unit,
     onBack: () -> Unit
 ) {
-    SubScreen(title = "Settings", onBack = onBack) {
+    val ctx = LocalContext.current
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val ok = runCatching {
+            ctx.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(exportSettingsJson(settings, AudioFx.settings).toByteArray())
+            } ?: error("Cannot write file")
+        }.isSuccess
+        scope.launch {
+            snackbar.showSnackbar(if (ok) "Settings exported" else "Couldn't export settings")
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val backup = runCatching {
+            ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+        }.getOrNull()?.let(::importSettingsJson)
+
+        if (backup != null) {
+            onChange(backup.settings)
+            backup.fx?.let { fx ->
+                AudioFx.update(fx)
+                AudioFx.persist()
+            }
+            scope.launch { snackbar.showSnackbar("Settings imported") }
+        } else {
+            scope.launch { snackbar.showSnackbar("Invalid settings file") }
+        }
+    }
+
+    SubScreen(title = "Settings", onBack = onBack, snackbarHostState = snackbar) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             SectionTitle("Appearance")
             var themeMenu by remember { mutableStateOf(false) }
@@ -288,6 +337,23 @@ fun SettingsScreen(
                     }
                 )
             }
+
+            HorizontalDivider()
+            SectionTitle("Backup & restore")
+            ListItem(
+                modifier = Modifier.clickable { exportLauncher.launch("beats-settings.json") },
+                leadingContent = { Icon(Icons.Default.FileUpload, null) },
+                headlineContent = { Text("Export all settings") },
+                supportingContent = { Text("Save appearance, audio quality, languages, channels, and equalizer") }
+            )
+            ListItem(
+                modifier = Modifier.clickable {
+                    importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                },
+                leadingContent = { Icon(Icons.Default.FileDownload, null) },
+                headlineContent = { Text("Import settings") },
+                supportingContent = { Text("Restore settings from a previously exported JSON file") }
+            )
         }
     }
 }
