@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -352,27 +353,24 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(8.dp))
-                    OnlineSource.entries.chunked(2).forEach { pair ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            pair.forEach { src ->
-                                val enabled = src.name in settings.enabledSearchSources
-                                FilterChip(
-                                    selected = enabled,
-                                    onClick = {
-                                        val next = if (enabled) {
-                                            settings.enabledSearchSources - src.name
-                                        } else {
-                                            settings.enabledSearchSources + src.name
-                                        }
-                                        onChange(settings.copy(enabledSearchSources = next))
-                                    },
-                                    label = { Text(src.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OnlineSource.entries.forEach { src ->
+                            val enabled = src.name in settings.enabledSearchSources
+                            FilterChip(
+                                selected = enabled,
+                                onClick = {
+                                    val next = if (enabled) {
+                                        settings.enabledSearchSources - src.name
+                                    } else {
+                                        settings.enabledSearchSources + src.name
+                                    }
+                                    onChange(settings.copy(enabledSearchSources = next))
+                                },
+                                label = { Text(src.label, maxLines = 1) }
+                            )
                         }
                     }
                 }
