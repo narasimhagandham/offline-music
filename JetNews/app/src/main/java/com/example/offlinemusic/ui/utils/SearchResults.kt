@@ -54,7 +54,7 @@ fun SearchResults(
     extraMenu: (Song) -> (@Composable (dismiss: () -> Unit) -> Unit)
 ) {
     var selected by remember { mutableStateOf<ResultGroup?>(null) }
-    val sourceRank = listOf(OnlineSource.YouTube, OnlineSource.YouTubeMusic, OnlineSource.JioSaavn)
+    val sourceRank = listOf(OnlineSource.Spotify, OnlineSource.YouTubeMusic, OnlineSource.YouTube, OnlineSource.JioSaavn)
     val all = remember(online) {
         online.values.flatten().sortedBy { sourceRank.indexOf(it.source) }
     }

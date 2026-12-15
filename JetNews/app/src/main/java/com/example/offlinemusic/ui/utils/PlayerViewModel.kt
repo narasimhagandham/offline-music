@@ -2,7 +2,9 @@ package com.example.offlinemusic.ui
 
 import android.app.Application
 import android.content.ComponentName
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -25,6 +27,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -48,7 +51,7 @@ enum class AppTab(val label: String) {
     PLAYLISTS("Playlists")
 }
 
-data class DiscoverKey(val mode: DiscoverMode, val language: String?)
+data class DiscoverShelvesLoading(val languageKey: String)
 
 sealed interface LyricsUiState {
     data object Idle : LyricsUiState
@@ -102,6 +105,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     var screen by mutableStateOf(AppScreen.MAIN)
     var equalizerReturnScreen by mutableStateOf(AppScreen.MAIN)
+    var equalizerReturnToPlayer by mutableStateOf(false)
+    var queueReturnToPlayer by mutableStateOf(false)
     var tab by mutableStateOf(AppTab.DISCOVER)
     var query by mutableStateOf("")
     var searchOpen by mutableStateOf(false)
@@ -123,12 +128,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     var songFilter by mutableStateOf(SongFilter.ALL)
     var favoriteFilter by mutableStateOf(FavoriteFilter.ALL)
 
-    // Discover cache so switching tabs is instant
-    var discoverCache by mutableStateOf<Map<DiscoverKey, List<Song>>>(emptyMap())
+    // Discover horizontal shelves cache keyed by language (or "" for all)
+    var discoverShelvesCache by mutableStateOf<Map<String, DiscoverShelvesData>>(emptyMap())
         private set
-    var discoverLoadingKey by mutableStateOf<DiscoverKey?>(null)
+    var discoverLoadingLang by mutableStateOf<String?>(null)
         private set
-    var discoverErrorKey by mutableStateOf<DiscoverKey?>(null)
+    var discoverErrorLang by mutableStateOf<String?>(null)
         private set
 
     // Following cache per channel URL
@@ -184,6 +189,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var lastBackupHash: Int? = null
     private var autoRestoreCompleted = store.isAutoRestoreChecked()
     private var autoRestoreRunning = false
+    private var pendingExternalSong: Song? = null
     private var queueRestored = false
     private var localLoadAttempted = false
 
@@ -199,6 +205,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (id != prevId || mediaItem == null) {
                 controller?.takeIf { it.playbackParameters.speed != 1f }?.setPlaybackSpeed(1f)
                 speed = 1f
+            }
+            if (mediaItem != null) {
+                playingFromFollowing = mediaItem.isFromFollowing()
             }
             currentId = id
             position = 0L
@@ -248,7 +257,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     controller = ctrl
                     ctrl.addListener(playerListener)
                     syncFromController(ctrl)
-                    maybeRestoreQueue()
+                    val external = pendingExternalSong
+                    if (external != null) {
+                        pendingExternalSong = null
+                        queueRestored = true
+                        play(external, listOf(external))
+                        showFullPlayer = true
+                    } else {
+                        maybeRestoreQueue()
+                    }
                 }
             },
             ContextCompat.getMainExecutor(app)
@@ -263,6 +280,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             shuffle = ctrl.shuffleModeEnabled
             repeatMode = ctrl.repeatMode
             speed = ctrl.playbackParameters.speed
+            playingFromFollowing = ctrl.currentMediaItem?.isFromFollowing() ?: (store.loadQueue()?.fromFollowing == true)
             queueVersion++
         } else {
             ctrl.shuffleModeEnabled = shuffle
@@ -338,7 +356,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val localById = allSongs.associateBy { it.id }
         val catalogById = (onlineCatalog + onlineFavs + onlineHistory + saved.onlineSongs).associateBy { it.id }
         onlineSongs = onlineSongs + saved.onlineSongs.associateBy { it.id }
-        val items = saved.ids.mapNotNull { id -> (localById[id] ?: catalogById[id])?.toMediaItem() }
+        val items = saved.ids.mapNotNull { id ->
+            (localById[id] ?: catalogById[id])?.toMediaItem(fromFollowing = saved.fromFollowing)
+        }
         if (items.isEmpty()) return
 
         val idx = saved.index.coerceIn(0, items.lastIndex)
@@ -420,10 +440,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             if (debounceMs > 0L) delay(debounceMs)
             onlineResults = emptyMap()
             onlineErrors = emptyList()
-            onlineLoading = true
             browse = null
+            val enabled = settings.enabledSearchSources
+            val isSpotifyLink = q.contains("open.spotify.com/", ignoreCase = true) ||
+                q.startsWith("spotify:", ignoreCase = true) ||
+                q.contains("spotify.link/", ignoreCase = true)
+            if (isSpotifyLink && OnlineSource.Spotify.name !in enabled) {
+                onlineLoading = false
+                emit("Enable Spotify in Settings → Search servers to open Spotify links")
+                return@launch
+            }
+            val sourcesToQuery = if (isSpotifyLink) {
+                listOf(OnlineSource.Spotify)
+            } else {
+                OnlineSource.entries.filter { it.name in enabled }
+            }
+            if (sourcesToQuery.isEmpty()) {
+                onlineLoading = false
+                emit("Enable at least one search server in Settings")
+                return@launch
+            }
+            onlineLoading = true
             coroutineScope {
-                OnlineSource.entries.map { src ->
+                sourcesToQuery.map { src ->
                     launch {
                         try {
                             val r = withContext(Dispatchers.IO) { online.search(src, q) }
@@ -453,33 +492,114 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    fun loadDiscover(mode: DiscoverMode, language: String?, force: Boolean = false) {
-        if (mode == DiscoverMode.RECENT || mode == DiscoverMode.MOST) return
-        if ((mode == DiscoverMode.WEEKLY || mode == DiscoverMode.TOP) && language == null) return
-        val key = DiscoverKey(mode, language)
-        if (!force && key in discoverCache) return
+    fun loadDiscoverShelves(language: String?, force: Boolean = false) {
+        val cacheKey = language.orEmpty()
+        if (!force && cacheKey in discoverShelvesCache) return
 
         viewModelScope.launch {
-            discoverLoadingKey = key
-            discoverErrorKey = null
+            discoverLoadingLang = cacheKey
+            discoverErrorLang = null
             try {
-                val result = withContext(Dispatchers.IO) {
-                    when (mode) {
-                        DiscoverMode.ALL -> online.latestSongs(language)
-                        DiscoverMode.RECENT, DiscoverMode.MOST -> emptyList()
-                        DiscoverMode.WEEKLY -> online.weeklySongs(language!!)
-                        DiscoverMode.TOP -> online.topSongs(language!!)
+                val shelves = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        val topDef = async { runCatching { online.topSongs(language) }.getOrDefault(emptyList()) }
+                        val weeklyDef = async { runCatching { online.weeklySongs(language) }.getOrDefault(emptyList()) }
+                        val latestDef = async { runCatching { online.latestSongs(language) }.getOrDefault(emptyList()) }
+                        val chartsDef = async {
+                            runCatching { online.discoverPlaylistsAndCharts(language) }.getOrDefault(emptyList())
+                        }
+                        val data = DiscoverShelvesData(
+                            top20 = topDef.await().map { it.toSong() }.distinctBy { it.id },
+                            weekly = weeklyDef.await().map { it.toSong() }.distinctBy { it.id },
+                            newReleases = latestDef.await().map { it.toSong() }.distinctBy { it.id },
+                            charts = chartsDef.await()
+                        )
+                        if (data.isEmpty) error("Empty discover result")
+                        data
                     }
                 }
-                val songs = result.map { it.toSong() }.distinctBy { it.id }
-                discoverCache = discoverCache + (key to songs)
+                discoverShelvesCache = discoverShelvesCache + (cacheKey to shelves)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                discoverErrorKey = key
+                discoverErrorLang = cacheKey
             } finally {
-                if (discoverLoadingKey == key) discoverLoadingKey = null
+                if (discoverLoadingLang == cacheKey) discoverLoadingLang = null
             }
+        }
+    }
+
+    fun playExternalUri(uri: Uri) {
+        viewModelScope.launch {
+            val song = withContext(Dispatchers.IO) { buildSongFromExternalUri(uri) }
+            screen = AppScreen.MAIN
+            showFullPlayer = true
+            val ctrl = controller
+            if (ctrl != null) {
+                queueRestored = true
+                play(song, listOf(song))
+            } else {
+                pendingExternalSong = song
+            }
+        }
+    }
+
+    private fun buildSongFromExternalUri(uri: Uri): Song {
+        var displayName = ""
+        runCatching {
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) displayName = c.getString(idx).orEmpty()
+                }
+            }
+        }
+        if (displayName.isBlank()) {
+            displayName = uri.lastPathSegment.orEmpty().substringAfterLast('/')
+        }
+        val fallbackTitle = displayName.substringBeforeLast('.').ifBlank { "Audio file" }
+
+        var title = ""
+        var artist = ""
+        var album = ""
+        var durationMs = 0L
+        val mmr = MediaMetadataRetriever()
+        runCatching {
+            mmr.setDataSource(app, uri)
+            title = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE).orEmpty()
+            artist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST).orEmpty()
+            album = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty()
+            durationMs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        }
+        runCatching { mmr.release() }
+
+        return Song(
+            id = -((uri.toString().hashCode().toLong() and 0x7fffffffL) + 10_000_000L),
+            title = title.ifBlank { fallbackTitle },
+            artist = artist.ifBlank { "Local file" },
+            album = album,
+            duration = durationMs.coerceAtLeast(0L),
+            uri = uri,
+            artUri = Uri.EMPTY
+        )
+    }
+
+    fun navigateBackFromSubScreen() {
+        when (screen) {
+            AppScreen.EQUALIZER -> {
+                val reopen = equalizerReturnToPlayer
+                equalizerReturnToPlayer = false
+                screen = equalizerReturnScreen
+                if (reopen) showFullPlayer = true
+            }
+            AppScreen.QUEUE -> {
+                val reopen = queueReturnToPlayer
+                queueReturnToPlayer = false
+                screen = AppScreen.MAIN
+                if (reopen) showFullPlayer = true
+            }
+            AppScreen.SETTINGS, AppScreen.DOWNLOADS -> screen = AppScreen.MAIN
+            AppScreen.MAIN -> Unit
         }
     }
 
@@ -532,7 +652,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (idx < 0 || idx >= ctrl.mediaItemCount) return
         val savedPos = ctrl.currentPosition.coerceAtLeast(0L)
         val wasPlaying = ctrl.isPlaying || ctrl.playWhenReady
-        ctrl.replaceMediaItem(idx, song.toMediaItem(langOverride = langCode))
+        ctrl.replaceMediaItem(idx, song.toMediaItem(langOverride = langCode, fromFollowing = playingFromFollowing))
         ctrl.seekTo(idx, savedPos)
         ctrl.prepare()
         if (wasPlaying) ctrl.play()
@@ -573,7 +693,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val list = if (queue.isEmpty()) listOf(song) else queue
         rememberOnlineMetadata(list + song)
         val startIndex = list.indexOfFirst { it.id == song.id }.coerceAtLeast(0)
-        val items = list.map { it.toMediaItem() }
+        val items = list.map { it.toMediaItem(fromFollowing = fromFollowing) }
         playingFromFollowing = fromFollowing
         if (ctrl.playbackParameters.speed != 1f) ctrl.setPlaybackSpeed(1f)
         speed = 1f

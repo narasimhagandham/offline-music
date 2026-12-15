@@ -22,6 +22,7 @@ private const val EXTRA_DURATION = "beats_duration"
 private const val EXTRA_PUBLISHED = "beats_published"
 private const val EXTRA_PUBLISHED_TEXT = "beats_published_text"
 private const val EXTRA_FOLDER = "beats_folder"
+private const val EXTRA_FROM_FOLLOWING = "beats_from_following"
 
 /** Wrapper model so Coil loads high-resolution embedded art for local audio tracks. */
 data class LocalSongArt(val songUri: Uri, val fallbackArtUri: Uri)
@@ -114,7 +115,7 @@ fun buildResolveUri(source: String, key: String, remoteUrl: String? = null, lang
         }
         .build()
 
-fun Song.toMediaItem(langOverride: String? = null): MediaItem {
+fun Song.toMediaItem(langOverride: String? = null, fromFollowing: Boolean = false): MediaItem {
     val playbackUri = when {
         uri != Uri.EMPTY -> uri
         remote != null -> buildResolveUri(remote, remoteKey, remoteUrl, langOverride)
@@ -128,6 +129,7 @@ fun Song.toMediaItem(langOverride: String? = null): MediaItem {
         putLong(EXTRA_PUBLISHED, published)
         if (publishedText.isNotBlank()) putString(EXTRA_PUBLISHED_TEXT, publishedText)
         if (folder.isNotBlank()) putString(EXTRA_FOLDER, folder)
+        putBoolean(EXTRA_FROM_FOLLOWING, fromFollowing)
     }
     return MediaItem.Builder()
         .setMediaId(id.toString())
@@ -165,6 +167,9 @@ fun MediaItem.toSongFallback(isFavorite: Boolean = false): Song? {
         remoteUrl = extras?.getString(EXTRA_REMOTE_URL)
     )
 }
+
+fun MediaItem.isFromFollowing(): Boolean =
+    mediaMetadata.extras?.getBoolean(EXTRA_FROM_FOLLOWING) == true
 
 // --- LOCAL MEDIASTORE SCANNER WITH ALBUM ART ---
 class MusicRepository(private val context: Context) {

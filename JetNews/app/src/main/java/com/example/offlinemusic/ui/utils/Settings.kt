@@ -58,6 +58,7 @@ data class AppSettings(
     val audioQuality: AudioQuality = AudioQuality.MEDIUM,
     val preferredAudioLanguage: String = "en",
     val musicLanguages: Set<String> = emptySet(),
+    val enabledSearchSources: Set<String> = OnlineSource.entries.map { it.name }.toSet(),
     val followedChannels: List<FollowedChannel> = emptyList()
 )
 
@@ -181,6 +182,7 @@ fun exportSettingsJson(
             .put("audioQuality", settings.audioQuality.name)
             .put("preferredAudioLanguage", settings.preferredAudioLanguage)
             .put("musicLanguages", JSONArray(settings.musicLanguages.toList()))
+            .put("enabledSearchSources", JSONArray(settings.enabledSearchSources.toList()))
             .put("followedChannels", encodeChannelsJsonArray(settings.followedChannels))
     )
     root.put(
@@ -236,6 +238,11 @@ fun importSettingsJson(raw: String): ImportedSettingsBackup? = runCatching {
         preferredAudioLanguage = sObj.optString("preferredAudioLanguage", d.preferredAudioLanguage)
             .ifBlank { d.preferredAudioLanguage },
         musicLanguages = sObj.optJSONArray("musicLanguages").toStringSet(),
+        enabledSearchSources = if (sObj.has("enabledSearchSources")) {
+            sObj.optJSONArray("enabledSearchSources").toStringSet()
+        } else {
+            d.enabledSearchSources
+        },
         followedChannels = decodeChannelsJsonArray(sObj.optJSONArray("followedChannels"))
     )
 
@@ -304,6 +311,8 @@ class SettingsStore(context: Context) {
             preferredAudioLanguage = prefs.getString("preferred_audio_lang", d.preferredAudioLanguage)
                 ?.ifBlank { d.preferredAudioLanguage } ?: d.preferredAudioLanguage,
             musicLanguages = prefs.getStringSet("music_languages", emptySet())?.toSet() ?: emptySet(),
+            enabledSearchSources = prefs.getStringSet("enabled_search_sources", null)?.toSet()
+                ?: d.enabledSearchSources,
             followedChannels = decodeChannels(prefs.getString("followed_channels", null))
         )
     }
@@ -325,6 +334,7 @@ class SettingsStore(context: Context) {
             .putString("audio_quality", s.audioQuality.name)
             .putString("preferred_audio_lang", s.preferredAudioLanguage)
             .putStringSet("music_languages", s.musicLanguages)
+            .putStringSet("enabled_search_sources", s.enabledSearchSources)
             .putString("followed_channels", encodeChannels(s.followedChannels))
             .apply()
     }

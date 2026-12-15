@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -343,6 +344,40 @@ fun SettingsScreen(
                 }
                 CardDivider()
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Text("Search servers", fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Choose which online servers Search queries",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OnlineSource.entries.chunked(2).forEach { pair ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEach { src ->
+                                val enabled = src.name in settings.enabledSearchSources
+                                FilterChip(
+                                    selected = enabled,
+                                    onClick = {
+                                        val next = if (enabled) {
+                                            settings.enabledSearchSources - src.name
+                                        } else {
+                                            settings.enabledSearchSources + src.name
+                                        }
+                                        onChange(settings.copy(enabledSearchSources = next))
+                                    },
+                                    label = { Text(src.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+                CardDivider()
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                     Text("10s seek & playback speed controls", fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -589,6 +624,30 @@ fun SettingsScreen(
                     leadingContent = { Icon(Icons.Default.FileDownload, null, tint = MaterialTheme.colorScheme.primary) },
                     headlineContent = { Text("Import settings & library", fontWeight = FontWeight.Medium) },
                     supportingContent = { Text("Restore from a previously exported JSON backup") }
+                )
+            }
+
+            SettingsCard(
+                icon = Icons.Default.Info,
+                title = "About",
+                summary = "Beats v1.0 • GL Narasimha"
+            ) {
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    headlineContent = { Text("Beats", fontWeight = FontWeight.Medium) },
+                    supportingContent = { Text("Offline & online music player") }
+                )
+                CardDivider()
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    headlineContent = { Text("Version", fontWeight = FontWeight.Medium) },
+                    supportingContent = { Text("1.0") }
+                )
+                CardDivider()
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    headlineContent = { Text("Developed by", fontWeight = FontWeight.Medium) },
+                    supportingContent = { Text("GL Narasimha") }
                 )
             }
             Spacer(Modifier.height(12.dp))

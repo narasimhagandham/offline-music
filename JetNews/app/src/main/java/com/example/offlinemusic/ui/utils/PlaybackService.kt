@@ -197,7 +197,9 @@ class MusicPlaybackService : MediaSessionService() {
                 runCatching { app.musicRepository.getLocalSongs() }.getOrDefault(emptyList()).associateBy { it.id }
             }
             val onlineById = saved.onlineSongs.associateBy { it.id }
-            val items = saved.ids.mapNotNull { id -> (localById[id] ?: onlineById[id])?.toMediaItem() }
+            val items = saved.ids.mapNotNull { id ->
+                (localById[id] ?: onlineById[id])?.toMediaItem(fromFollowing = saved.fromFollowing)
+            }
             if (items.isNotEmpty()) {
                 val idx = saved.index.coerceIn(0, items.lastIndex)
                 player.setMediaItems(items, idx, saved.position.coerceAtLeast(0L))

@@ -10,6 +10,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.NewPipe
@@ -38,7 +39,8 @@ import java.util.concurrent.TimeUnit
 enum class OnlineSource(val label: String) {
     YouTube("YouTube"),
     YouTubeMusic("YouTube Music"),
-    JioSaavn("JioSaavn")
+    JioSaavn("JioSaavn"),
+    Spotify("Spotify")
 }
 
 enum class OnlineKind { SONG, VIDEO, ALBUM, PLAYLIST, CHANNEL }
@@ -187,6 +189,7 @@ class OnlineMusicRepository(private val context: Context) {
             )
         )
         OnlineSource.JioSaavn -> searchSaavn(query)
+        OnlineSource.Spotify -> searchSpotify(query)
     }
 
     /** Latest songs from YouTube Music and JioSaavn, interleaved. Blocking. */
@@ -210,27 +213,117 @@ class OnlineMusicRepository(private val context: Context) {
         return (0 until maxOf(saavn.size, music.size)).flatMap { listOfNotNull(music.getOrNull(it), saavn.getOrNull(it)) }
     }
 
-    /** Top 20 tracks for a language: JioSaavn first, YouTube Music as fallback. Blocking. */
-    fun topSongs(language: String): List<OnlineItem> {
+    /** Top 20 tracks for a language: JioSaavn + YouTube Music interleaved. Blocking. */
+    fun topSongs(language: String?): List<OnlineItem> {
+        val prefix = if (language.isNullOrBlank()) "top trending songs" else "top $language songs"
         val saavn = try {
-            val arr = saavnCall("search.getResults", "n=20&p=1&q=${Uri.encode("top $language songs")}")
+            val arr = saavnCall("search.getResults", "n=20&p=1&q=${Uri.encode(prefix)}")
                 .optJSONArray("results")
             if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.toSaavnTrack() }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             emptyList()
         }
-        if (saavn.isNotEmpty()) return saavn.take(20)
-        return searchYoutube(
-            OnlineSource.YouTubeMusic, "top $language songs",
-            listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS to OnlineKind.SONG), limit = 20
-        )
+        val music = try {
+            searchYoutube(
+                OnlineSource.YouTubeMusic, prefix,
+                listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS to OnlineKind.SONG), limit = 20
+            )
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val combined = (0 until maxOf(saavn.size, music.size))
+            .flatMap { listOfNotNull(saavn.getOrNull(it), music.getOrNull(it)) }
+            .distinctBy { "${it.source}:${it.key}" }
+        if (combined.isEmpty()) error("No results")
+        return combined.take(20)
     }
 
-    /** New songs released this week for a language. Blocking. */
-    fun weeklySongs(language: String): List<OnlineItem> = searchYoutube(
-        OnlineSource.YouTube, "new $language songs this week",
-        listOf(YoutubeSearchQueryHandlerFactory.VIDEOS to OnlineKind.VIDEO), limit = 20
-    )
+    /** New songs released this week from JioSaavn and YouTube Music. Blocking. */
+    fun weeklySongs(language: String?): List<OnlineItem> {
+        val q = if (language.isNullOrBlank()) "new songs this week" else "new $language songs this week"
+        val saavn = try {
+            val arr = saavnCall("search.getResults", "n=20&p=1&q=${Uri.encode(q)}")
+                .optJSONArray("results")
+            if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.toSaavnTrack() }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val music = try {
+            searchYoutube(
+                OnlineSource.YouTubeMusic, q,
+                listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS to OnlineKind.SONG), limit = 20
+            )
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val combined = (0 until maxOf(music.size, saavn.size))
+            .flatMap { listOfNotNull(music.getOrNull(it), saavn.getOrNull(it)) }
+            .distinctBy { "${it.source}:${it.key}" }
+        if (combined.isEmpty()) error("No results")
+        return combined.take(20)
+    }
+
+    /** Charts & featured playlists from JioSaavn and YouTube Music. Blocking. */
+    fun discoverPlaylistsAndCharts(language: String?): List<OnlineItem> {
+        val saavnCharts = try {
+            val raw = getJsonText("$SAAVN_API?__call=content.getCharts&_format=json&_marker=0&api_version=4&ctx=web6dot0")
+            val arr = when {
+                raw.trimStart().startsWith("[") -> JSONArray(raw)
+                else -> JSONObject(raw).optJSONArray("charts") ?: JSONObject(raw).optJSONArray("data") ?: JSONArray()
+            }
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("id").ifBlank { o.optString("listid") }
+                if (id.isBlank()) return@mapNotNull null
+                val title = unescapeHtml(o.optString("title").ifBlank { o.optString("listname") })
+                if (title.isBlank()) return@mapNotNull null
+                OnlineItem(
+                    source = OnlineSource.JioSaavn,
+                    kind = OnlineKind.PLAYLIST,
+                    key = id,
+                    title = title,
+                    subtitle = unescapeHtml(o.optString("subtitle")).ifBlank { "JioSaavn Chart" },
+                    thumbnail = o.saavnImage(),
+                    count = o.optLong("count", 0L)
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val langQuery = if (language.isNullOrBlank()) "top hits playlists" else "$language top playlists"
+        val saavnPlaylists = try {
+            val arr = saavnCall("search.getPlaylistResults", "n=10&p=1&q=${Uri.encode(langQuery)}")
+                .optJSONArray("results")
+            if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { i ->
+                val p = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = p.optString("id").ifBlank { p.optString("listid") }
+                if (id.isBlank()) return@mapNotNull null
+                OnlineItem(
+                    source = OnlineSource.JioSaavn,
+                    kind = OnlineKind.PLAYLIST,
+                    key = id,
+                    title = unescapeHtml(p.optString("title")),
+                    subtitle = unescapeHtml(p.optString("subtitle")).ifBlank { "JioSaavn" },
+                    thumbnail = p.saavnImage()
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val ytMusicPlaylists = try {
+            searchYoutube(
+                OnlineSource.YouTubeMusic,
+                if (language.isNullOrBlank()) "top music hits" else "$language top hits",
+                listOf(YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS to OnlineKind.PLAYLIST),
+                limit = 10
+            )
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return (saavnPlaylists + ytMusicPlaylists + saavnCharts)
+            .distinctBy { "${it.source}:${it.key}" }
+            .take(24)
+    }
 
     /** Latest videos of a followed channel. Blocking. */
     fun channelVideos(channel: FollowedChannel): List<OnlineItem> = browse(
@@ -239,7 +332,12 @@ class OnlineMusicRepository(private val context: Context) {
 
     /** Tracks inside a channel, album or playlist. Blocking. */
     fun browse(item: OnlineItem): List<OnlineItem> {
-        if (item.source == OnlineSource.JioSaavn) return saavnAlbumTracks(item.key)
+        if (item.source == OnlineSource.JioSaavn) {
+            return if (item.kind == OnlineKind.PLAYLIST) saavnPlaylistTracks(item.key) else saavnAlbumTracks(item.key)
+        }
+        if (item.source == OnlineSource.Spotify) {
+            return browseSpotifyCollection(item)
+        }
         NewPipeInit.ensure()
         val service = ServiceList.YouTube
         val trackKind = if (item.source == OnlineSource.YouTubeMusic) OnlineKind.SONG else OnlineKind.VIDEO
@@ -267,7 +365,7 @@ class OnlineMusicRepository(private val context: Context) {
 
     /** Returns available audio track languages for a YouTube / YouTube Music track. */
     fun getAudioTracks(sourceName: String?, key: String?): List<AudioTrackOption> {
-        if (sourceName == OnlineSource.JioSaavn.name) return emptyList()
+        if (sourceName != OnlineSource.YouTube.name && sourceName != OnlineSource.YouTubeMusic.name) return emptyList()
         val safeKey = key?.takeIf { it.isNotBlank() } ?: return emptyList()
         val streams = runCatching { getCachedOrFetchAudioStreams(safeKey) }.getOrDefault(emptyList())
         val map = linkedMapOf<String, AudioTrackOption>()
@@ -312,6 +410,9 @@ class OnlineMusicRepository(private val context: Context) {
             val url = remoteUrl?.takeIf { it.isNotBlank() }?.let { applySaavnQuality(it, quality) }
                 ?: key?.takeIf { it.isNotBlank() }?.let { fetchSaavnTrackUrl(it, quality) }
             return listOfNotNull(url?.let { ResolvedStream(it, "m4a", "audio/mp4") })
+        }
+        if (sourceName == OnlineSource.Spotify.name) {
+            return resolveSpotifyCandidates(key, remoteUrl, quality, preferredLang)
         }
         val safeKey = key?.takeIf { it.isNotBlank() } ?: return emptyList()
         val usable = getCachedOrFetchAudioStreams(safeKey)
@@ -492,7 +593,7 @@ class OnlineMusicRepository(private val context: Context) {
         var lastError = "Couldn't resolve audio stream"
         for (attempt in 0..1) {
             if (isCancelled()) return DownloadOutcome.Failed("Cancelled")
-            if (attempt == 1 && song.remote != OnlineSource.JioSaavn.name) {
+            if (attempt == 1 && (song.remote == OnlineSource.YouTube.name || song.remote == OnlineSource.YouTubeMusic.name)) {
                 evictStreamCache(song.remote, song.remoteKey)
             }
             val candidates = resolveStreamCandidates(song.remote, song.remoteKey, song.remoteUrl, quality, preferredLang)
@@ -765,15 +866,345 @@ class OnlineMusicRepository(private val context: Context) {
         return (0 until songs.length()).mapNotNull { songs.optJSONObject(it)?.toSaavnTrack() }
     }
 
+    private fun saavnPlaylistTracks(id: String): List<OnlineItem> {
+        val json = saavnCall("playlist.getDetails", "listid=${Uri.encode(id)}&n=40&p=1")
+        val songs = json.optJSONArray("list") ?: json.optJSONArray("songs") ?: return emptyList()
+        return (0 until songs.length()).mapNotNull { songs.optJSONObject(it)?.toSaavnTrack() }
+    }
+
     // Calls JioSaavn's own web endpoint directly, so no third-party gateway is needed
     private fun saavnCall(call: String, params: String): JSONObject =
         getJson("$SAAVN_API?__call=$call&_format=json&_marker=0&api_version=4&ctx=web6dot0&$params")
 
-    private fun getJson(url: String): JSONObject {
+    private fun getJsonText(url: String): String {
         http.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", ONLINE_USER_AGENT).build()).execute().use { r ->
             if (!r.isSuccessful) error("HTTP ${r.code}")
-            return JSONObject(r.body?.string().orEmpty())
+            return r.body?.string().orEmpty()
         }
+    }
+
+    private fun getJson(url: String): JSONObject = JSONObject(getJsonText(url))
+
+    // --- SPOTIFY PUBLIC EMBED / UNATHENTICATED SUPPORT ---
+    private fun encodeSpotifyPayload(query: String, previewUrl: String?): String =
+        JSONObject()
+            .put("q", query.trim())
+            .put("preview", previewUrl.orEmpty())
+            .toString()
+
+    private fun parseSpotifyRef(rawQuery: String): Pair<String, String>? {
+        var normalized = rawQuery.trim()
+        if (normalized.contains("spotify.link/", ignoreCase = true) && normalized.startsWith("http", ignoreCase = true)) {
+            normalized = runCatching {
+                http.newCall(okhttp3.Request.Builder().url(normalized).header("User-Agent", ONLINE_USER_AGENT).build())
+                    .execute().use { it.request.url.toString() }
+            }.getOrDefault(normalized)
+        }
+        val regex = Regex("""(?:open\.spotify\.com/(?:intl-[a-z-]+/)?|spotify:)(track|album|playlist)[/:]([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
+        val match = regex.find(normalized) ?: return null
+        return match.groupValues[1].lowercase() to match.groupValues[2]
+    }
+
+    private fun fetchSpotifyEmbedEntity(kind: String, id: String): JSONObject? {
+        val url = "https://open.spotify.com/embed/$kind/$id"
+        val html = runCatching {
+            http.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", ONLINE_USER_AGENT).build())
+                .execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+        }.getOrNull() ?: return null
+        val regex = Regex("""<script[^>]*id="__NEXT_DATA__"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+        val jsonText = regex.find(html)?.groupValues?.getOrNull(1) ?: return null
+        val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
+        return root.optJSONObject("props")
+            ?.optJSONObject("pageProps")
+            ?.optJSONObject("state")
+            ?.optJSONObject("data")
+            ?.optJSONObject("entity")
+    }
+
+    private fun JSONObject.spotifyImageUrl(): String? {
+        val visual = optJSONObject("visualIdentity")?.optJSONArray("image")
+        if (visual != null && visual.length() > 0) {
+            var bestUrl: String? = null
+            var bestW = -1
+            for (i in 0 until visual.length()) {
+                val img = visual.optJSONObject(i) ?: continue
+                val w = img.optInt("maxWidth", 0)
+                val u = img.optString("url")
+                if (u.isNotBlank() && w >= bestW) {
+                    bestW = w
+                    bestUrl = u
+                }
+            }
+            if (bestUrl != null) return bestUrl
+        }
+        val sources = optJSONObject("coverArt")?.optJSONArray("sources") ?: return null
+        var bestUrl: String? = null
+        var bestW = -1
+        for (i in 0 until sources.length()) {
+            val s = sources.optJSONObject(i) ?: continue
+            val w = s.optInt("width", 0)
+            val u = s.optString("url")
+            if (u.isNotBlank() && w >= bestW) {
+                bestW = w
+                bestUrl = u
+            }
+        }
+        return bestUrl
+    }
+
+    private fun JSONObject.spotifyArtistsText(): String {
+        val arr = optJSONArray("artists")
+        if (arr != null && arr.length() > 0) {
+            val names = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.optString("name")?.takeIf { n -> n.isNotBlank() } }
+            if (names.isNotEmpty()) return names.joinToString(", ")
+        }
+        return optString("subtitle").takeIf { it.isNotBlank() }
+            ?: optJSONObject("visualIdentity")?.optJSONObject("subtitle")?.optString("text").orEmpty()
+    }
+
+    private fun searchSpotify(query: String): List<OnlineItem> {
+        val ref = parseSpotifyRef(query)
+        if (ref != null) {
+            val (kind, id) = ref
+            val entity = fetchSpotifyEmbedEntity(kind, id)
+            if (entity != null) {
+                val title = entity.optString("name").ifBlank { entity.optString("title") }
+                val cover = entity.spotifyImageUrl()
+                if (kind == "track") {
+                    val artist = entity.spotifyArtistsText()
+                    val durSec = entity.optLong("duration", 0L) / 1000L
+                    val preview = entity.optJSONObject("audioPreview")?.optString("url")?.takeIf { it.isNotBlank() }
+                    if (title.isNotBlank()) {
+                        return listOf(
+                            OnlineItem(
+                                source = OnlineSource.Spotify,
+                                kind = OnlineKind.SONG,
+                                key = id,
+                                title = title,
+                                subtitle = artist,
+                                thumbnail = cover,
+                                durationSec = durSec,
+                                streamUrl = encodeSpotifyPayload("$title $artist", preview)
+                            )
+                        )
+                    }
+                } else {
+                    val itemKind = if (kind == "album") OnlineKind.ALBUM else OnlineKind.PLAYLIST
+                    val count = entity.optJSONArray("trackList")?.length()?.toLong() ?: 0L
+                    if (title.isNotBlank()) {
+                        return listOf(
+                            OnlineItem(
+                                source = OnlineSource.Spotify,
+                                kind = itemKind,
+                                key = "$kind:$id",
+                                title = title,
+                                subtitle = entity.spotifyArtistsText().ifBlank { "Spotify" },
+                                thumbnail = cover,
+                                count = count
+                            )
+                        )
+                    }
+                }
+            }
+            // oEmbed metadata fallback for single pasted Spotify URLs
+            val oembed = runCatching {
+                getJson("https://open.spotify.com/oembed?url=${Uri.encode("https://open.spotify.com/$kind/$id")}")
+            }.getOrNull() ?: return emptyList()
+            val oTitle = oembed.optString("title")
+            if (oTitle.isBlank()) return emptyList()
+            val oThumb = oembed.optString("thumbnail_url").takeIf { it.isNotBlank() }
+            return if (kind == "track") {
+                listOf(
+                    OnlineItem(
+                        source = OnlineSource.Spotify,
+                        kind = OnlineKind.SONG,
+                        key = id,
+                        title = oTitle,
+                        subtitle = "Spotify",
+                        thumbnail = oThumb,
+                        streamUrl = encodeSpotifyPayload(oTitle, null)
+                    )
+                )
+            } else {
+                listOf(
+                    OnlineItem(
+                        source = OnlineSource.Spotify,
+                        kind = if (kind == "album") OnlineKind.ALBUM else OnlineKind.PLAYLIST,
+                        key = "$kind:$id",
+                        title = oTitle,
+                        subtitle = "Spotify",
+                        thumbnail = oThumb
+                    )
+                )
+            }
+        }
+
+        // Plain-text keyword search via Spotify's unauthenticated anonymous token if permitted
+        val tokenJson = runCatching {
+            getJson("https://open.spotify.com/get_access_token?reason=transport&productType=web_player")
+        }.getOrNull() ?: return emptyList()
+        val token = tokenJson.optString("accessToken").takeIf { it.isNotBlank() } ?: return emptyList()
+        val searchReq = okhttp3.Request.Builder()
+            .url("https://api.spotify.com/v1/search?q=${Uri.encode(query)}&type=track,album,playlist&limit=10")
+            .header("User-Agent", ONLINE_USER_AGENT)
+            .header("Authorization", "Bearer $token")
+            .build()
+        val body = runCatching {
+            http.newCall(searchReq).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+        }.getOrNull() ?: return emptyList()
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+
+        val out = mutableListOf<OnlineItem>()
+        val tracks = root.optJSONObject("tracks")?.optJSONArray("items")
+        if (tracks != null) {
+            for (i in 0 until tracks.length()) {
+                val t = tracks.optJSONObject(i) ?: continue
+                val tid = t.optString("id")
+                val name = t.optString("name")
+                if (tid.isBlank() || name.isBlank()) continue
+                val artistsArr = t.optJSONArray("artists")
+                val artist = if (artistsArr != null) {
+                    (0 until artistsArr.length()).mapNotNull { artistsArr.optJSONObject(it)?.optString("name") }.joinToString(", ")
+                } else ""
+                val images = t.optJSONObject("album")?.optJSONArray("images")
+                val img = images?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
+                val preview = t.optString("preview_url").takeIf { it.isNotBlank() && it != "null" }
+                out += OnlineItem(
+                    source = OnlineSource.Spotify,
+                    kind = OnlineKind.SONG,
+                    key = tid,
+                    title = name,
+                    subtitle = artist,
+                    thumbnail = img,
+                    durationSec = t.optLong("duration_ms", 0L) / 1000L,
+                    streamUrl = encodeSpotifyPayload("$name $artist", preview)
+                )
+            }
+        }
+        val albums = root.optJSONObject("albums")?.optJSONArray("items")
+        if (albums != null) {
+            for (i in 0 until albums.length()) {
+                val a = albums.optJSONObject(i) ?: continue
+                val aid = a.optString("id")
+                val name = a.optString("name")
+                if (aid.isBlank() || name.isBlank()) continue
+                val artistsArr = a.optJSONArray("artists")
+                val artist = if (artistsArr != null) {
+                    (0 until artistsArr.length()).mapNotNull { artistsArr.optJSONObject(it)?.optString("name") }.joinToString(", ")
+                } else ""
+                val img = a.optJSONArray("images")?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
+                out += OnlineItem(
+                    source = OnlineSource.Spotify,
+                    kind = OnlineKind.ALBUM,
+                    key = "album:$aid",
+                    title = name,
+                    subtitle = artist,
+                    thumbnail = img,
+                    count = a.optLong("total_tracks", 0L)
+                )
+            }
+        }
+        val playlists = root.optJSONObject("playlists")?.optJSONArray("items")
+        if (playlists != null) {
+            for (i in 0 until playlists.length()) {
+                val p = playlists.optJSONObject(i) ?: continue
+                val pid = p.optString("id")
+                val name = p.optString("name")
+                if (pid.isBlank() || name.isBlank()) continue
+                val owner = p.optJSONObject("owner")?.optString("display_name").orEmpty()
+                val img = p.optJSONArray("images")?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
+                out += OnlineItem(
+                    source = OnlineSource.Spotify,
+                    kind = OnlineKind.PLAYLIST,
+                    key = "playlist:$pid",
+                    title = name,
+                    subtitle = owner.ifBlank { "Spotify" },
+                    thumbnail = img,
+                    count = p.optJSONObject("tracks")?.optLong("total", 0L) ?: 0L
+                )
+            }
+        }
+        return out
+    }
+
+    private fun browseSpotifyCollection(item: OnlineItem): List<OnlineItem> {
+        val parts = item.key.split(':', limit = 2)
+        val kind = parts.getOrNull(0)?.takeIf { it in setOf("album", "playlist") } ?: "playlist"
+        val id = parts.getOrElse(1) { item.key }
+        val entity = fetchSpotifyEmbedEntity(kind, id) ?: return emptyList()
+        val cover = item.thumbnail ?: entity.spotifyImageUrl()
+        val tracks = entity.optJSONArray("trackList") ?: return emptyList()
+        return (0 until tracks.length()).mapNotNull { i ->
+            val t = tracks.optJSONObject(i) ?: return@mapNotNull null
+            val title = t.optString("title")
+            if (title.isBlank()) return@mapNotNull null
+            val uriStr = t.optString("uri")
+            val trackId = uriStr.substringAfterLast(':').ifBlank { "${id}_$i" }
+            val artist = t.optString("subtitle")
+            val preview = t.optJSONObject("audioPreview")?.optString("url")?.takeIf { it.isNotBlank() }
+            OnlineItem(
+                source = OnlineSource.Spotify,
+                kind = OnlineKind.SONG,
+                key = trackId,
+                title = title,
+                subtitle = artist,
+                thumbnail = cover,
+                durationSec = t.optLong("duration", 0L) / 1000L,
+                streamUrl = encodeSpotifyPayload("$title $artist", preview)
+            )
+        }
+    }
+
+    private fun resolveSpotifyCandidates(
+        key: String?,
+        remoteUrl: String?,
+        quality: AudioQuality,
+        preferredLang: String
+    ): List<ResolvedStream> {
+        var searchQuery = ""
+        var previewUrl: String? = null
+        if (!remoteUrl.isNullOrBlank()) {
+            val obj = runCatching { JSONObject(remoteUrl) }.getOrNull()
+            if (obj != null) {
+                searchQuery = obj.optString("q")
+                previewUrl = obj.optString("preview").takeIf { it.isNotBlank() }
+            } else {
+                searchQuery = remoteUrl
+            }
+        }
+        if (searchQuery.isBlank() && !key.isNullOrBlank()) {
+            fetchSpotifyEmbedEntity("track", key)?.let { entity ->
+                val title = entity.optString("name").ifBlank { entity.optString("title") }
+                val artist = entity.spotifyArtistsText()
+                searchQuery = "$title $artist".trim()
+                previewUrl = entity.optJSONObject("audioPreview")?.optString("url")?.takeIf { it.isNotBlank() }
+            }
+        }
+        if (searchQuery.isNotBlank()) {
+            val ytHits = runCatching {
+                searchYoutube(
+                    OnlineSource.YouTubeMusic,
+                    searchQuery,
+                    listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS to OnlineKind.SONG),
+                    limit = 2
+                )
+            }.getOrDefault(emptyList())
+            for (hit in ytHits) {
+                val streams = runCatching {
+                    resolveStreamCandidates(OnlineSource.YouTubeMusic.name, hit.key, hit.streamUrl, quality, preferredLang)
+                }.getOrDefault(emptyList())
+                if (streams.isNotEmpty()) return streams
+            }
+            val saavnHits = runCatching {
+                val arr = saavnCall("search.getResults", "n=2&p=1&q=${Uri.encode(searchQuery)}").optJSONArray("results")
+                if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.toSaavnTrack() }
+            }.getOrDefault(emptyList())
+            for (hit in saavnHits) {
+                val streams = resolveStreamCandidates(OnlineSource.JioSaavn.name, hit.key, hit.streamUrl, quality, preferredLang)
+                if (streams.isNotEmpty()) return streams
+            }
+        }
+        return listOfNotNull(previewUrl?.let { ResolvedStream(it, "mp3", "audio/mpeg") })
     }
 
     private fun JSONObject.saavnImage(): String? =

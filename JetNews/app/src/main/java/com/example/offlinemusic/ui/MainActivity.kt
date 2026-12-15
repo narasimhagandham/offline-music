@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handleNotificationIntent(intent)
+        handleIncomingIntent(intent)
         setContent {
             val ctx = LocalContext.current
             val settings = vm.settings
@@ -139,14 +139,17 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleNotificationIntent(intent)
+        handleIncomingIntent(intent)
     }
 
-    private fun handleNotificationIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(MusicPlaybackService.EXTRA_OPEN_PLAYER, false) == true) {
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(MusicPlaybackService.EXTRA_OPEN_PLAYER, false)) {
             intent.removeExtra(MusicPlaybackService.EXTRA_OPEN_PLAYER)
             vm.screen = AppScreen.MAIN
             vm.showFullPlayer = true
+        } else if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
+            vm.playExternalUri(intent.data!!)
         }
     }
 }
@@ -435,7 +438,7 @@ fun MusicContent(
     }
 
     BackHandler(enabled = vm.screen != AppScreen.MAIN) {
-        vm.screen = if (vm.screen == AppScreen.EQUALIZER) vm.equalizerReturnScreen else AppScreen.MAIN
+        vm.navigateBackFromSubScreen()
     }
     BackHandler(enabled = vm.screen == AppScreen.MAIN && vm.browse != null) { vm.browse = null }
     BackHandler(enabled = vm.screen == AppScreen.MAIN && vm.searchOpen && vm.browse == null) {
@@ -451,22 +454,23 @@ fun MusicContent(
             onChange = { vm.updateSettings(it) },
             onOpenEqualizer = {
                 vm.equalizerReturnScreen = AppScreen.SETTINGS
+                vm.equalizerReturnToPlayer = false
                 vm.screen = AppScreen.EQUALIZER
             },
             onSelectAutoBackupFolder = { vm.setAutoBackupFolder(it) },
             onExportBackup = { vm.exportAllBackupJson() },
             onImportBackup = { vm.importAllBackupJson(it) },
-            onBack = { vm.screen = AppScreen.MAIN }
+            onBack = { vm.navigateBackFromSubScreen() }
         )
 
-        AppScreen.EQUALIZER -> EqualizerScreen(onBack = { vm.screen = vm.equalizerReturnScreen })
+        AppScreen.EQUALIZER -> EqualizerScreen(onBack = { vm.navigateBackFromSubScreen() })
 
         AppScreen.DOWNLOADS -> DownloadsScreen(
             entries = downloadEntries.values.toList(),
             onCancel = { vm.cancelDownload(it) },
             onRetry = { vm.downloadSong(it) },
             onClearFinished = { vm.clearFinishedDownloads() },
-            onBack = { vm.screen = AppScreen.MAIN }
+            onBack = { vm.navigateBackFromSubScreen() }
         )
 
         AppScreen.QUEUE -> {
@@ -501,7 +505,7 @@ fun MusicContent(
                 onMove = { from, to -> vm.controller?.moveMediaItem(from, to) },
                 onShuffle = { vm.shuffleQueue() },
                 onClear = { vm.clearQueue() },
-                onBack = { vm.screen = AppScreen.MAIN }
+                onBack = { vm.navigateBackFromSubScreen() }
             )
         }
 
@@ -519,7 +523,7 @@ fun MusicContent(
                                 TextField(
                                     value = vm.query,
                                     onValueChange = { vm.updateSearchQuery(it) },
-                                    placeholder = { Text("Search YouTube, JioSaavn & device", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    placeholder = { Text("Search songs or paste Spotify link", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                     keyboardActions = KeyboardActions(onSearch = { vm.submitSearchNow() }),
@@ -793,19 +797,21 @@ fun MusicContent(
                         when (t) {
                             AppTab.DISCOVER -> DiscoverTab(
                                 settings = settings,
-                                discoverCache = vm.discoverCache,
-                                loadingKey = vm.discoverLoadingKey,
-                                errorKey = vm.discoverErrorKey,
+                                shelvesCache = vm.discoverShelvesCache,
+                                loadingLangKey = vm.discoverLoadingLang,
+                                errorLangKey = vm.discoverErrorLang,
                                 favIds = onlineFavIds,
                                 currentId = currentId,
                                 isPlaying = isPlaying,
                                 actions = actions,
                                 downloads = downloads,
-                                onLoad = { mode, lang, force -> vm.loadDiscover(mode, lang, force) },
+                                onLoad = { lang, force -> vm.loadDiscoverShelves(lang, force) },
                                 onPlay = vm::play,
                                 recentSongs = onlineRecents,
                                 mostPlayedSongs = onlineMost,
                                 onShuffle = vm::shuffleAll,
+                                onOpenCollection = vm::openOnline,
+                                onCollectionAction = vm::handleCollectionAction,
                                 onOpenSettings = { vm.screen = AppScreen.SETTINGS },
                                 extraMenu = downloadMenu
                             )
@@ -981,11 +987,13 @@ fun MusicContent(
             onEqualizer = {
                 vm.showFullPlayer = false
                 vm.equalizerReturnScreen = AppScreen.MAIN
+                vm.equalizerReturnToPlayer = true
                 vm.screen = AppScreen.EQUALIZER
             },
             onShare = { shareSong(ctx, currentSong) },
             onQueue = {
                 vm.showFullPlayer = false
+                vm.queueReturnToPlayer = true
                 vm.screen = AppScreen.QUEUE
             }
         )
