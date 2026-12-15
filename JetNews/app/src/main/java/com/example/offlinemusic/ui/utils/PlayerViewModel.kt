@@ -441,20 +441,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             onlineResults = emptyMap()
             onlineErrors = emptyList()
             browse = null
-            val enabled = settings.enabledSearchSources
-            val isSpotifyLink = q.contains("open.spotify.com/", ignoreCase = true) ||
-                q.startsWith("spotify:", ignoreCase = true) ||
-                q.contains("spotify.link/", ignoreCase = true)
-            if (isSpotifyLink && OnlineSource.Spotify.name !in enabled) {
-                onlineLoading = false
-                emit("Enable Spotify in Settings → Search servers to open Spotify links")
-                return@launch
-            }
-            val sourcesToQuery = if (isSpotifyLink) {
-                listOf(OnlineSource.Spotify)
-            } else {
-                OnlineSource.entries.filter { it.name in enabled }
-            }
+            val sourcesToQuery = OnlineSource.entries.filter { it.name in settings.enabledSearchSources }
             if (sourcesToQuery.isEmpty()) {
                 onlineLoading = false
                 emit("Enable at least one search server in Settings")

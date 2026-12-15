@@ -523,7 +523,7 @@ fun MusicContent(
                                 TextField(
                                     value = vm.query,
                                     onValueChange = { vm.updateSearchQuery(it) },
-                                    placeholder = { Text("Search songs or paste Spotify link", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    placeholder = { Text("Search YouTube, JioSaavn & device", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                     keyboardActions = KeyboardActions(onSearch = { vm.submitSearchNow() }),

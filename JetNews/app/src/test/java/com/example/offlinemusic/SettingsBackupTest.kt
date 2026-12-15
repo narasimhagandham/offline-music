@@ -33,7 +33,7 @@ class SettingsBackupTest {
             audioQuality = AudioQuality.HIGH,
             preferredAudioLanguage = "te",
             musicLanguages = setOf("Telugu", "English"),
-            enabledSearchSources = setOf("YouTubeMusic", "Spotify"),
+            enabledSearchSources = setOf("YouTubeMusic", "JioSaavn"),
             followedChannels = listOf(
                 FollowedChannel(
                     url = "https://www.youtube.com/@SonyMusicIndia",
