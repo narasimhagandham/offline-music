@@ -37,8 +37,17 @@
 -keep class androidx.compose.ui.platform.AndroidCompositionLocals_androidKt { *; }
 
 # NewPipeExtractor
+-keepattributes Signature,InnerClasses,EnclosingMethod
+-keep class org.schabi.newpipe.extractor.ServiceList { *; }
 -keep class org.mozilla.javascript.** { *; }
 -keep class org.mozilla.classfile.ClassFileWriter
+-keep class com.grack.nanojson.** { *; }
 -dontwarn org.mozilla.javascript.tools.**
 -dontwarn javax.script.**
 -dontwarn jdk.dynalink.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**
+
+# Glance widget action callback instantiated by name
+-keep class com.example.offlinemusic.glance.WidgetPlaybackAction { *; }

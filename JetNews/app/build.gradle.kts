@@ -55,12 +55,17 @@ android {
 
         getByName("release") {
             isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
         }
+    }
+
+    androidResources {
+        localeFilters += listOf("en")
     }
 
 
@@ -76,10 +81,17 @@ android {
     }
 
     packaging.resources {
-        // Multiple dependency bring these files in. Exclude them to enable
-        // our test APK to build (has no effect on our AARs)
-        excludes += "/META-INF/AL2.0"
-        excludes += "/META-INF/LGPL2.1"
+        excludes += listOf(
+            "/META-INF/AL2.0",
+            "/META-INF/LGPL2.1",
+            "/META-INF/LICENSE*",
+            "/META-INF/NOTICE*",
+            "/META-INF/DEPENDENCIES",
+            "/META-INF/*.version",
+            "/META-INF/versions/*/OSGI-INF/MANIFEST.MF",
+            "DebugProbesKt.bin",
+            "kotlin-tooling-metadata.json"
+        )
     }
 }
 
