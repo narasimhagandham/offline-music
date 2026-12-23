@@ -66,13 +66,15 @@ object LrcParser {
         .trim()
 }
 
-class LyricsRepository(private val context: Context) {
-    private val cache = ConcurrentHashMap<Long, LyricsData>()
-    private val cacheDir = File(context.cacheDir, "lyrics").apply { mkdirs() }
-    private val http = OkHttpClient.Builder()
+class LyricsRepository(
+    private val context: Context,
+    private val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
+) {
+    private val cache = ConcurrentHashMap<Long, LyricsData>()
+    private val cacheDir = File(context.cacheDir, "lyrics").apply { mkdirs() }
 
     fun getLyrics(song: Song): LyricsData? {
         cache[song.id]?.let { return it }

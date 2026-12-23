@@ -51,8 +51,6 @@ enum class AppTab(val label: String) {
     PLAYLISTS("Playlists")
 }
 
-data class DiscoverShelvesLoading(val languageKey: String)
-
 sealed interface LyricsUiState {
     data object Idle : LyricsUiState
     data object Loading : LyricsUiState
@@ -495,10 +493,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         val chartsDef = async {
                             runCatching { online.discoverPlaylistsAndCharts(language) }.getOrDefault(emptyList())
                         }
+                        val rawTop = topDef.await().map { it.toSong() }.distinctBy { it.id }
+                        val rawWeekly = weeklyDef.await().map { it.toSong() }.distinctBy { it.id }
+                        val rawLatest = latestDef.await().map { it.toSong() }.distinctBy { it.id }
+
+                        val usedTitles = HashSet<String>()
+                        fun takeUnique(list: List<Song>, limit: Int): List<Song> {
+                            val out = ArrayList<Song>(minOf(list.size, limit))
+                            for (song in list) {
+                                val k = normalizeTrackDedupKey(song.title)
+                                if (usedTitles.add(k)) {
+                                    out += song
+                                    if (out.size >= limit) break
+                                }
+                            }
+                            return out
+                        }
+
+                        val top20 = takeUnique(rawTop, 20)
+                        val weekly = takeUnique(rawWeekly, 20)
+                        val newReleases = takeUnique(rawLatest, 20)
                         val data = DiscoverShelvesData(
-                            top20 = topDef.await().map { it.toSong() }.distinctBy { it.id },
-                            weekly = weeklyDef.await().map { it.toSong() }.distinctBy { it.id },
-                            newReleases = latestDef.await().map { it.toSong() }.distinctBy { it.id },
+                            top20 = top20,
+                            weekly = weekly,
+                            newReleases = newReleases,
                             charts = chartsDef.await()
                         )
                         if (data.isEmpty) error("Empty discover result")
@@ -651,8 +669,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (remoteList.isEmpty()) return
         onlineSongs = onlineSongs + remoteList.associateBy { it.id }
         val merged = (onlineCatalog + remoteList.map { it.copy(uri = android.net.Uri.EMPTY) }).distinctBy { it.id }
-        onlineCatalog = merged.takeLast(500)
-        store.saveOnlineCatalog(onlineCatalog)
+        val trimmed = merged.takeLast(500)
+        onlineCatalog = trimmed
+        viewModelScope.launch(Dispatchers.IO) {
+            store.saveOnlineCatalog(trimmed)
+        }
     }
 
     private fun recordPlay(id: Long, mediaItem: MediaItem? = null) {
@@ -662,8 +683,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         store.saveRecents(recents)
         val remoteSong = onlineSongs[id] ?: mediaItem?.toSongFallback()?.takeIf { it.remote != null }
         remoteSong?.let { s ->
-            onlineHistory = (listOf(s.copy(uri = android.net.Uri.EMPTY)) + onlineHistory.filter { it.id != id }).take(200)
-            store.saveOnlineFavorites(onlineHistory, "online_history")
+            val updated = (listOf(s.copy(uri = android.net.Uri.EMPTY)) + onlineHistory.filter { it.id != id }).take(200)
+            onlineHistory = updated
+            viewModelScope.launch(Dispatchers.IO) {
+                store.saveOnlineFavorites(updated, "online_history")
+            }
         }
     }
 

@@ -54,8 +54,13 @@ class BeatsDownloadManager(
             }
             musicStore.saveDownloadedRecords(validRecords)
         }
-        val catalogById = (musicStore.loadOnlineCatalog() + musicStore.loadOnlineFavorites() +
-            musicStore.loadOnlineFavorites("online_history")).associateBy { it.id }
+        val missingMetadata = validRecords.keys.any { id -> _entries.value[id]?.song == null }
+        val catalogById = if (missingMetadata) {
+            (musicStore.loadOnlineCatalog() + musicStore.loadOnlineFavorites() +
+                musicStore.loadOnlineFavorites("online_history")).associateBy { it.id }
+        } else {
+            emptyMap()
+        }
         _states.update { current ->
             val running = current.filterValues { it is DownloadState.Running }
             val completed = validRecords.mapValues { (_, rec) ->

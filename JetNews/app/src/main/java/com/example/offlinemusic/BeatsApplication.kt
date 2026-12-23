@@ -28,7 +28,7 @@ class BeatsApplication : Application(), ImageLoaderFactory {
     val musicStore: MusicStore by lazy { MusicStore(this) }
     val musicRepository: MusicRepository by lazy { MusicRepository(this) }
     val onlineRepository: OnlineMusicRepository by lazy { OnlineMusicRepository(this) }
-    val lyricsRepository: LyricsRepository by lazy { LyricsRepository(this) }
+    val lyricsRepository: LyricsRepository by lazy { LyricsRepository(this, onlineRepository.httpClient) }
     val downloadManager: BeatsDownloadManager by lazy {
         BeatsDownloadManager(onlineRepository, settingsStore, musicStore)
     }

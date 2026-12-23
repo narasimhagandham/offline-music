@@ -8,6 +8,7 @@ import com.example.offlinemusic.ui.audioLanguageLabel
 import com.example.offlinemusic.ui.buildStableQueueKeys
 import com.example.offlinemusic.ui.formatFrequencyHz
 import com.example.offlinemusic.ui.formatTime
+import com.example.offlinemusic.ui.normalizeTrackDedupKey
 import com.example.offlinemusic.ui.onlineSongId
 import com.example.offlinemusic.ui.unescapeHtml
 import com.example.offlinemusic.ui.upgradeThumbUrl
@@ -74,5 +75,17 @@ class BeatsHelpersTest {
             QueueItem("10", "A", "Artist", null)
         )
         assertEquals(listOf("10#1", "20#1", "10#2"), buildStableQueueKeys(items))
+    }
+
+    @Test
+    fun normalizeTrackDedupKey_stripsSuffixesAndPunctuation() {
+        assertEquals(
+            normalizeTrackDedupKey("Shape of You (Official Video)"),
+            normalizeTrackDedupKey("Shape of You [Lyrics]")
+        )
+        assertEquals(
+            normalizeTrackDedupKey("Kesariya (From \"Brahmastra\")"),
+            normalizeTrackDedupKey("Kesariya")
+        )
     }
 }
