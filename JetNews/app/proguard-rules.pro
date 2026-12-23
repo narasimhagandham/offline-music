@@ -20,8 +20,8 @@
 # hide the original source file name.
 -renamesourcefileattribute SourceFile
 
-# Repackage classes into the top-level.
--repackageclasses
+# Keep original package structure (repackageclasses can break reflection in AndroidX/Media3)
+#-repackageclasses
 
 # This is generated automatically by the Android Gradle plugin.
 -dontwarn org.bouncycastle.jsse.BCSSLParameters
@@ -65,3 +65,23 @@
 
 # Glance widget action callback instantiated by name
 -keep class com.example.offlinemusic.glance.WidgetPlaybackAction { *; }
+
+# Keep app entry points and ViewModel reflection constructors under R8 full mode
+-keep class com.example.offlinemusic.BeatsApplication { *; }
+-keep class com.example.offlinemusic.ui.MainActivity { *; }
+-keep class com.example.offlinemusic.ui.MusicPlaybackService { *; }
+-keep class com.example.offlinemusic.glance.BeatsGlanceWidgetReceiver { *; }
+-keepclassmembers class * extends androidx.lifecycle.AndroidViewModel {
+    public <init>(android.app.Application);
+}
+-keepclassmembers class * extends androidx.lifecycle.ViewModel {
+    public <init>();
+}
+
+# Keep Media3 / Guava / Coroutines service loaders used at startup
+-keep class androidx.media3.session.** { *; }
+-keep class androidx.media3.exoplayer.** { *; }
+-keep class com.google.common.util.concurrent.ListenableFuture { *; }
+-keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
+-keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+-keepclassmembers class kotlin.Metadata { *; }
