@@ -63,22 +63,33 @@
 -dontwarn javax.annotation.**
 -dontwarn android.support.**
 
-# Keep original package structure and readable names for crash diagnosis
+# Keep original package structure and disable aggressive R8 optimization/obfuscation
+# so Compose/Coroutines/Media3/Accompanist runtime classes cannot break on startup.
+-dontoptimize
 -dontobfuscate
 
-# Keep app classes and AndroidX/Compose/Media3/Coil startup reflection targets
+# Keep app classes and framework runtime packages (material-icons-extended stays shrunk!)
 -keep class com.example.offlinemusic.** { *; }
+-keep class kotlinx.coroutines.** { *; }
 -keep class androidx.lifecycle.** { *; }
+-keep class androidx.activity.** { *; }
+-keep class androidx.core.** { *; }
 -keep class androidx.startup.** { *; }
 -keep class androidx.media3.** { *; }
+-keep class androidx.compose.runtime.** { *; }
+-keep class androidx.compose.ui.** { *; }
+-keep class androidx.compose.foundation.** { *; }
+-keep class androidx.compose.material3.** { *; }
+-keep class androidx.palette.** { *; }
+-keep class androidx.glance.** { *; }
+-keep class com.google.accompanist.** { *; }
 -keep class coil.** { *; }
 -keep class com.google.common.util.concurrent.** { *; }
+-keep class org.json.** { *; }
 -keepclassmembers class * extends androidx.lifecycle.AndroidViewModel {
     public <init>(android.app.Application);
 }
 -keepclassmembers class * extends androidx.lifecycle.ViewModel {
     public <init>();
 }
--keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
--keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
 -keepclassmembers class kotlin.Metadata { *; }

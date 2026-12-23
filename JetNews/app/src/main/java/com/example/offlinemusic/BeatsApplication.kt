@@ -22,8 +22,25 @@ import com.example.offlinemusic.ui.MusicRepository
 import com.example.offlinemusic.ui.MusicStore
 import com.example.offlinemusic.ui.OnlineMusicRepository
 import com.example.offlinemusic.ui.SettingsStore
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 
 class BeatsApplication : Application(), ImageLoaderFactory {
+    override fun onCreate() {
+        super.onCreate()
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val sw = StringWriter()
+                throwable.printStackTrace(PrintWriter(sw))
+                val msg = "Thread: ${thread.name}\n\n$sw"
+                val appCrash = File(getExternalFilesDir(null) ?: filesDir, "last_crash.txt")
+                appCrash.writeText(msg)
+            }
+            previous?.uncaughtException(thread, throwable)
+        }
+    }
     val settingsStore: SettingsStore by lazy { SettingsStore(this) }
     val musicStore: MusicStore by lazy { MusicStore(this) }
     val musicRepository: MusicRepository by lazy { MusicRepository(this) }
