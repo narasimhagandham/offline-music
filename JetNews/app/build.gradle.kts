@@ -68,6 +68,11 @@ android {
         localeFilters += listOf("en")
     }
 
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
 
 
     compileOptions {

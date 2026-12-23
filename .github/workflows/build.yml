@@ -42,11 +42,16 @@ jobs:
             keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build shrunk Release APK & run unit tests
+      - name: Run unit tests
+        env:
+          GRADLE_OPTS: "-Djava.net.preferIPv4Stack=true -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=60000"
+        run: ./gradlew testDebugUnitTest -x spotlessCheck -x spotlessKotlinCheck -x spotlessKotlinApply --no-daemon
+
+      - name: Build shrunk Release APK
         env:
           GRADLE_OPTS: "-Djava.net.preferIPv4Stack=true -Dorg.gradle.internal.http.connectionTimeout=60000 -Dorg.gradle.internal.http.socketTimeout=60000"
         run: |
-          ./gradlew assembleRelease testDebugUnitTest -x spotlessCheck -x spotlessKotlinCheck -x spotlessKotlinApply --no-daemon
+          ./gradlew assembleRelease -x spotlessCheck -x spotlessKotlinCheck -x spotlessKotlinApply --no-daemon
           ls -lh app/build/outputs/apk/release/app-release.apk
 
       - name: Upload APK Artifact
