@@ -1,5 +1,6 @@
 package com.example.offlinemusic.ui
 
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -256,10 +257,26 @@ class MusicPlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
-    // Keep playing when the app is swiped away, but shut the service down if nothing is playing
+    // Keep playing when the app is swiped away, but shut down and clear the notification if paused/stopped
     override fun onTaskRemoved(rootIntent: Intent?) {
         val p = mediaSession?.player
-        if (p == null || !p.playWhenReady || p.mediaItemCount == 0) stopSelf()
+        if (p == null ||
+            !p.playWhenReady ||
+            p.playbackState == Player.STATE_ENDED ||
+            p.playbackState == Player.STATE_IDLE ||
+            p.mediaItemCount == 0
+        ) {
+            p?.stop()
+            clearNotificationAndStop()
+        }
+    }
+
+    private fun clearNotificationAndStop() {
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching {
+            (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancelAll()
+        }
+        pauseAllPlayersAndStopSelf()
     }
 
     override fun onDestroy() {
@@ -269,6 +286,10 @@ class MusicPlaybackService : MediaSessionService() {
         prefsListener = null
         serviceScope.cancel()
         AudioFx.release()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching {
+            (getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)?.cancelAll()
+        }
         mediaSession?.run {
             player.release()
             release()
