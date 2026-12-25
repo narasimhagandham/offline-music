@@ -168,12 +168,12 @@ private object NewPipeInit {
 
 class OnlineMusicRepository(private val context: Context) {
     private data class CachedAudioStreams(val streams: List<AudioStream>, val cachedAtMs: Long)
+    private data class CachedCharts(val items: List<OnlineItem>, val cachedAtMs: Long)
 
     val httpClient: OkHttpClient get() = http
 
     private val audioStreamsCache = ConcurrentHashMap<String, CachedAudioStreams>()
-    @Volatile private var cachedCharts: List<OnlineItem> = emptyList()
-    @Volatile private var chartsCachedAtMs: Long = 0L
+    private val chartsCache = ConcurrentHashMap<String, CachedCharts>()
 
     fun evictStreamCache(source: String?, key: String?) {
         if (key != null) {
@@ -208,21 +208,26 @@ class OnlineMusicRepository(private val context: Context) {
         val saavnNewAlbums = runCatching {
             val params = buildString {
                 append("type=new_albums&p=1&n=10")
-                if (langParam != null) append("&language=${Uri.encode(langParam)}")
+                if (langParam != null) append("&language=${Uri.encode(langParam)}&entity_language=${Uri.encode(langParam)}")
             }
-            val arr = saavnCallArrayOrData("content.getAlbums", params)
+            val arr = saavnCallArrayOrData("content.getAlbums", params, language = langParam)
             val albumIds = (0 until arr.length()).mapNotNull { i ->
-                arr.optJSONObject(i)?.optString("id")?.takeIf { it.isNotBlank() }
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                val albumLang = obj.optString("language")
+                if (langParam != null && albumLang.isNotBlank() && !albumLang.equals(langParam, ignoreCase = true)) {
+                    return@mapNotNull null
+                }
+                obj.optString("id").takeIf { it.isNotBlank() }
             }.take(5)
             albumIds.flatMap { id ->
-                runCatching { saavnAlbumTracks(id).take(4) }.getOrDefault(emptyList())
+                runCatching { saavnAlbumTracks(id, expectedLang = langParam).take(4) }.getOrDefault(emptyList())
             }
         }.getOrDefault(emptyList())
         val saavn = saavnNewAlbums.ifEmpty {
             val q = if (language.isNullOrBlank()) "new release songs" else "new release $language album songs"
             runCatching {
-                val arr = saavnCall("search.getResults", "n=20&p=1&q=${Uri.encode(q)}").optJSONArray("results")
-                if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.toSaavnTrack() }
+                val arr = saavnCall("search.getResults", "n=20&p=1&q=${Uri.encode(q)}", language = langParam).optJSONArray("results")
+                if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.toSaavnTrack(langParam) }
             }.getOrDefault(emptyList())
         }
         val ytQuery = if (language.isNullOrBlank()) "new release songs 2026" else "new $language album release songs"
@@ -241,7 +246,8 @@ class OnlineMusicRepository(private val context: Context) {
 
     /** Top 20 tracks for a language from JioSaavn charts/Top-50 playlists and YouTube Music hit playlists. Blocking. */
     fun topSongs(language: String?): List<OnlineItem> {
-        val charts = getSaavnChartsCached()
+        val langParam = language?.lowercase()?.takeIf { it.isNotBlank() }
+        val charts = getSaavnChartsCached(langParam)
         val saavnChartTracks = runCatching {
             val matchedChart = if (!language.isNullOrBlank()) {
                 charts.firstOrNull { it.title.contains(language, ignoreCase = true) }
@@ -253,17 +259,17 @@ class OnlineMusicRepository(private val context: Context) {
             }
             val playlistId = matchedChart?.key ?: run {
                 val q = if (language.isNullOrBlank()) "India Superhits Top 50" else "$language Top 50"
-                val arr = saavnCall("search.getPlaylistResults", "n=5&p=1&q=${Uri.encode(q)}").optJSONArray("results")
+                val arr = saavnCall("search.getPlaylistResults", "n=5&p=1&q=${Uri.encode(q)}", language = langParam).optJSONArray("results")
                 arr?.optJSONObject(0)?.let { it.optString("id").ifBlank { it.optString("listid") } }?.takeIf { it.isNotBlank() }
             }
-            if (playlistId != null) saavnPlaylistTracks(playlistId).take(20) else emptyList()
+            if (playlistId != null) saavnPlaylistTracks(playlistId, expectedLang = langParam).take(20) else emptyList()
         }.getOrDefault(emptyList())
 
         val saavn = saavnChartTracks.ifEmpty {
             val q = if (language.isNullOrBlank()) "top trending songs" else "superhit $language songs"
             runCatching {
-                val arr = saavnCall("search.getResults", "n=20&p=1&q=${Uri.encode(q)}").optJSONArray("results")
-                if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.toSaavnTrack() }
+                val arr = saavnCall("search.getResults", "n=20&p=1&q=${Uri.encode(q)}", language = langParam).optJSONArray("results")
+                if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.toSaavnTrack(langParam) }
             }.getOrDefault(emptyList())
         }
 
@@ -300,18 +306,18 @@ class OnlineMusicRepository(private val context: Context) {
         val saavnTrending = runCatching {
             val params = buildString {
                 append("type=songs")
-                if (langParam != null) append("&language=${Uri.encode(langParam)}")
+                if (langParam != null) append("&language=${Uri.encode(langParam)}&entity_language=${Uri.encode(langParam)}")
             }
-            val arr = saavnCallArrayOrData("content.getTrending", params)
-            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.toSaavnTrack() }
+            val arr = saavnCallArrayOrData("content.getTrending", params, language = langParam)
+            (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.toSaavnTrack(langParam) }
         }.getOrDefault(emptyList())
 
         val saavn = saavnTrending.ifEmpty {
             val q = if (language.isNullOrBlank()) "trending weekly hits" else "weekly top $language"
             runCatching {
-                val pArr = saavnCall("search.getPlaylistResults", "n=5&p=1&q=${Uri.encode(q)}").optJSONArray("results")
+                val pArr = saavnCall("search.getPlaylistResults", "n=5&p=1&q=${Uri.encode(q)}", language = langParam).optJSONArray("results")
                 val pid = pArr?.optJSONObject(0)?.let { it.optString("id").ifBlank { it.optString("listid") } }
-                if (!pid.isNullOrBlank()) saavnPlaylistTracks(pid).take(20) else emptyList()
+                if (!pid.isNullOrBlank()) saavnPlaylistTracks(pid, expectedLang = langParam).take(20) else emptyList()
             }.getOrDefault(emptyList())
         }
 
@@ -330,12 +336,14 @@ class OnlineMusicRepository(private val context: Context) {
         return combined.take(25)
     }
 
-    private fun getSaavnChartsCached(): List<OnlineItem> {
+    private fun getSaavnChartsCached(language: String? = null): List<OnlineItem> {
+        val cacheKey = language.orEmpty()
         val now = System.currentTimeMillis()
-        val cached = cachedCharts
-        if (cached.isNotEmpty() && now - chartsCachedAtMs < CHARTS_CACHE_TTL_MS) return cached
+        chartsCache[cacheKey]?.let { cached ->
+            if (cached.items.isNotEmpty() && now - cached.cachedAtMs < CHARTS_CACHE_TTL_MS) return cached.items
+        }
         val fetched = runCatching {
-            val arr = saavnCallArrayOrData("content.getCharts", "")
+            val arr = saavnCallArrayOrData("content.getCharts", "", language = language)
             (0 until arr.length()).mapNotNull { i ->
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
                 val id = o.optString("id").ifBlank { o.optString("listid") }
@@ -354,18 +362,18 @@ class OnlineMusicRepository(private val context: Context) {
             }
         }.getOrDefault(emptyList())
         if (fetched.isNotEmpty()) {
-            cachedCharts = fetched
-            chartsCachedAtMs = now
+            chartsCache[cacheKey] = CachedCharts(fetched, now)
         }
         return fetched
     }
 
     /** Charts & featured playlists from JioSaavn and YouTube Music. Blocking. */
     fun discoverPlaylistsAndCharts(language: String?): List<OnlineItem> {
-        val saavnCharts = getSaavnChartsCached()
+        val langParam = language?.lowercase()?.takeIf { it.isNotBlank() }
+        val saavnCharts = getSaavnChartsCached(langParam)
         val langQuery = if (language.isNullOrBlank()) "top hits playlists" else "$language top playlists"
         val saavnPlaylists = try {
-            val arr = saavnCall("search.getPlaylistResults", "n=10&p=1&q=${Uri.encode(langQuery)}")
+            val arr = saavnCall("search.getPlaylistResults", "n=10&p=1&q=${Uri.encode(langQuery)}", language = langParam)
                 .optJSONArray("results")
             if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { i ->
                 val p = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -922,25 +930,25 @@ class OnlineMusicRepository(private val context: Context) {
         return out
     }
 
-    private fun saavnAlbumTracks(id: String): List<OnlineItem> {
-        val json = saavnCall("content.getAlbumDetails", "albumid=${Uri.encode(id)}")
+    private fun saavnAlbumTracks(id: String, expectedLang: String? = null): List<OnlineItem> {
+        val json = saavnCall("content.getAlbumDetails", "albumid=${Uri.encode(id)}", language = expectedLang)
         val songs = json.optJSONArray("list") ?: json.optJSONArray("songs") ?: return emptyList()
-        return (0 until songs.length()).mapNotNull { songs.optJSONObject(it)?.toSaavnTrack() }
+        return (0 until songs.length()).mapNotNull { songs.optJSONObject(it)?.toSaavnTrack(expectedLang) }
     }
 
-    private fun saavnPlaylistTracks(id: String): List<OnlineItem> {
-        val json = saavnCall("playlist.getDetails", "listid=${Uri.encode(id)}&n=40&p=1")
+    private fun saavnPlaylistTracks(id: String, expectedLang: String? = null): List<OnlineItem> {
+        val json = saavnCall("playlist.getDetails", "listid=${Uri.encode(id)}&n=40&p=1", language = expectedLang)
         val songs = json.optJSONArray("list") ?: json.optJSONArray("songs") ?: return emptyList()
-        return (0 until songs.length()).mapNotNull { songs.optJSONObject(it)?.toSaavnTrack() }
+        return (0 until songs.length()).mapNotNull { songs.optJSONObject(it)?.toSaavnTrack(expectedLang) }
     }
 
-    // Calls JioSaavn's own web endpoint directly, so no third-party gateway is needed
-    private fun saavnCall(call: String, params: String): JSONObject =
-        getJson("$SAAVN_API?__call=$call&_format=json&_marker=0&api_version=4&ctx=web6dot0&$params")
+    // Calls JioSaavn's own web endpoint directly, sending Cookie: L=<lang> so regional charts/trending filter correctly
+    private fun saavnCall(call: String, params: String, language: String? = null): JSONObject =
+        getJson("$SAAVN_API?__call=$call&_format=json&_marker=0&api_version=4&ctx=web6dot0&$params", language)
 
-    private fun saavnCallArrayOrData(call: String, params: String): JSONArray {
+    private fun saavnCallArrayOrData(call: String, params: String, language: String? = null): JSONArray {
         val extra = if (params.isBlank()) "" else "&$params"
-        val raw = getJsonText("$SAAVN_API?__call=$call&_format=json&_marker=0&api_version=4&ctx=web6dot0$extra").trimStart()
+        val raw = getJsonText("$SAAVN_API?__call=$call&_format=json&_marker=0&api_version=4&ctx=web6dot0$extra", language).trimStart()
         return if (raw.startsWith("[")) {
             JSONArray(raw)
         } else {
@@ -953,14 +961,21 @@ class OnlineMusicRepository(private val context: Context) {
         }
     }
 
-    private fun getJsonText(url: String): String {
-        http.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", ONLINE_USER_AGENT).build()).execute().use { r ->
+    private fun getJsonText(url: String, language: String? = null): String {
+        val reqBuilder = okhttp3.Request.Builder()
+            .url(url)
+            .header("User-Agent", ONLINE_USER_AGENT)
+        val lang = language?.lowercase()?.takeIf { it.isNotBlank() }
+        if (lang != null) {
+            reqBuilder.header("Cookie", "L=$lang")
+        }
+        http.newCall(reqBuilder.build()).execute().use { r ->
             if (!r.isSuccessful) error("HTTP ${r.code}")
             return r.body?.string().orEmpty()
         }
     }
 
-    private fun getJson(url: String): JSONObject = JSONObject(getJsonText(url))
+    private fun getJson(url: String, language: String? = null): JSONObject = JSONObject(getJsonText(url, language))
 
     private fun JSONObject.saavnImage(): String? =
         optString("image").takeIf { it.isNotBlank() }
@@ -981,9 +996,13 @@ class OnlineMusicRepository(private val context: Context) {
         null
     }
 
-    private fun JSONObject.toSaavnTrack(): OnlineItem? {
+    private fun JSONObject.toSaavnTrack(expectedLang: String? = null): OnlineItem? {
         val id = optString("id")
         if (id.isBlank()) return null
+        val itemLang = optString("language")
+        if (!expectedLang.isNullOrBlank() && itemLang.isNotBlank() && !itemLang.equals(expectedLang, ignoreCase = true)) {
+            return null
+        }
         val more = optJSONObject("more_info") ?: return null
         val url = decryptSaavnUrl(more.optString("encrypted_media_url")) ?: return null
         val artists = more.optJSONObject("artistMap")?.optJSONArray("primary_artists")?.let { a ->
